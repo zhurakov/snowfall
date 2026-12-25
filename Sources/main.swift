@@ -24,6 +24,33 @@ if let atlasFlag = CommandLine.arguments.firstIndex(of: "--dump-atlas"),
     }
 }
 
+if let dmgFlag = CommandLine.arguments.firstIndex(of: "--build-dmg"),
+   dmgFlag + 2 < CommandLine.arguments.count {
+    do {
+        try DMGBuilder.buildStyledDMG(
+            appBundlePath: CommandLine.arguments[dmgFlag + 1],
+            outputDMGPath: CommandLine.arguments[dmgFlag + 2]
+        )
+        exit(EXIT_SUCCESS)
+    } catch {
+        fputs("Failed to build styled DMG: \(error)\n", stderr)
+        exit(EXIT_FAILURE)
+    }
+}
+
+if let prevFlag = CommandLine.arguments.firstIndex(of: "--render-previews"),
+   prevFlag + 2 < CommandLine.arguments.count {
+    do {
+        let sheet = FlakeAtlas.makeSheet()
+        try DMGBuilder.renderDMGWindowPreviewPNG(to: CommandLine.arguments[prevFlag + 1])
+        try InstallerWindowController.renderPreviewPNG(to: CommandLine.arguments[prevFlag + 2], sheet: sheet)
+        exit(EXIT_SUCCESS)
+    } catch {
+        fputs("Failed to render previews: \(error)\n", stderr)
+        exit(EXIT_FAILURE)
+    }
+}
+
 if CommandLine.arguments.contains("--self-test") {
     let result = SelfTest.run()
     print(result.report)

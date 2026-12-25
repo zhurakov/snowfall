@@ -400,6 +400,41 @@ enum SelfTest {
             check("gpu-edr-hdr-and-rim-scatter", false, "Metal context or synthetic IBL unavailable")
         }
 
+        // Installer detection & DMG Retina background / DS_Store Bud1 verification:
+        let needsFromDMG = InstallerWindowController.needsInstallation(
+            bundleURL: URL(fileURLWithPath: "/Volumes/Snowfall/Snowfall.app"),
+            arguments: ["Snowfall"],
+            homeDirectory: "/Users/tester"
+        )
+        let needsFromDownloads = InstallerWindowController.needsInstallation(
+            bundleURL: URL(fileURLWithPath: "/Users/tester/Downloads/Snowfall.app"),
+            arguments: ["Snowfall"],
+            homeDirectory: "/Users/tester"
+        )
+        let skipsFromApps = !InstallerWindowController.needsInstallation(
+            bundleURL: URL(fileURLWithPath: "/Applications/Snowfall.app"),
+            arguments: ["Snowfall"],
+            homeDirectory: "/Users/tester"
+        )
+        let skipsFromUserApps = !InstallerWindowController.needsInstallation(
+            bundleURL: URL(fileURLWithPath: "/Users/tester/Applications/Snowfall.app"),
+            arguments: ["Snowfall"],
+            homeDirectory: "/Users/tester"
+        )
+        let dmgVolDetected = InstallerWindowController.mountedDMGVolumePath(
+            for: URL(fileURLWithPath: "/Volumes/Snowfall/Snowfall.app")
+        ) == "/Volumes/Snowfall"
+
+        let bg1x = DMGBuilder.renderBackground(scale: 1)
+        let bg2x = DMGBuilder.renderBackground(scale: 2)
+        check(
+            "installer-routing-and-retina-dmg-bg",
+            needsFromDMG && needsFromDownloads && skipsFromApps && skipsFromUserApps && dmgVolDetected
+                && bg1x.width == 520 && bg1x.height == 320
+                && bg2x.width == 1040 && bg2x.height == 640,
+            "DMG/Downloads->Install UI, /Applications->Overlay, Retina TIFF 520x320@1x + 1040x640@2x"
+        )
+
         let passed = failures.isEmpty
         lines.append("")
         lines.append(passed ? "SELF-TEST PASSED" : "SELF-TEST FAILED: \(failures.joined(separator: ", "))")

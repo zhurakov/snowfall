@@ -35,18 +35,14 @@ chmod +x "$BIN"
 iconutil -c icns "$ICONSET" -o "$RES/AppIcon.icns"
 rm -rf "$ICONSET"
 
+xattr -cr "$APP"
 codesign --force --deep --sign - "$APP" >/dev/null
 
-# Package consumer-ready DMG (Snowfall.app + Applications shortcut) and ZIP
-DMG_STAGE="$ROOT/build/dmg-stage"
+# Package custom-styled Retina DMG (Snowfall -> arrow -> Applications, zero clutter) and Universal ZIP
 DMG_OUT="$ROOT/build/Snowfall.dmg"
 ZIP_OUT="$ROOT/build/Snowfall-macOS-universal.zip"
-rm -rf "$DMG_STAGE" "$DMG_OUT" "$ZIP_OUT"
-mkdir -p "$DMG_STAGE"
-cp -R "$APP" "$DMG_STAGE/Snowfall.app"
-ln -s /Applications "$DMG_STAGE/Applications"
-hdiutil create -volname "Snowfall" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_OUT" >/dev/null
-rm -rf "$DMG_STAGE"
+rm -f "$DMG_OUT" "$ZIP_OUT"
+"$BIN" --build-dmg "$APP" "$DMG_OUT"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP_OUT"
 
 echo "Built $APP"

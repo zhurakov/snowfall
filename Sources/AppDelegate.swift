@@ -2,6 +2,7 @@ import AppKit
 import QuartzCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var installer: InstallerWindowController?
     private var statusBar: StatusBarController?
     private var windows: [OverlayWindow] = []
     private var screens: [NSScreen] = []
@@ -18,11 +19,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var screensAsleep = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
-
         let sheet = FlakeAtlas.makeSheet()
         textures = sheet.textures
         metalContext = MetalSnowContext(sheet: sheet)
+
+        // Present minimalist interactive installer card when opened from DMG / Downloads / outside Applications.
+        if InstallerWindowController.needsInstallation() {
+            let installerController = InstallerWindowController()
+            installer = installerController
+            installerController.present(
+                textures: textures,
+                metalContext: metalContext,
+                windEpoch: windEpoch
+            )
+            return
+        }
+
+        NSApp.setActivationPolicy(.accessory)
 
         statusBar = StatusBarController()
         statusBar?.onTogglePause = { [weak self] in

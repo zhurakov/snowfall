@@ -15,6 +15,8 @@ final class SnowCanvasView: NSView {
     private let textures: [FlakeTexture]
     private let seed: UInt64
     private let windEpoch: CFTimeInterval
+    private let particleCountOverride: Int?
+    private let captureWallpaper: Bool
     private let metalLayer = CAMetalLayer()
     private let surfaceRenderer: MetalSnowSurfaceRenderer?
     private var displayLink: CADisplayLink?
@@ -30,6 +32,7 @@ final class SnowCanvasView: NSView {
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     init(
         frame: NSRect,
@@ -37,11 +40,15 @@ final class SnowCanvasView: NSView {
         textures: [FlakeTexture],
         metalContext: MetalSnowContext?,
         seed: UInt64,
-        windEpoch: CFTimeInterval
+        windEpoch: CFTimeInterval,
+        particleCountOverride: Int? = nil,
+        captureWallpaper: Bool = true
     ) {
         self.textures = textures
         self.seed = seed
         self.windEpoch = windEpoch
+        self.particleCountOverride = particleCountOverride
+        self.captureWallpaper = captureWallpaper
         self.supportsEDR = screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1.05
 
         let sim = SnowSimulation(
@@ -49,7 +56,8 @@ final class SnowCanvasView: NSView {
             height: frame.height,
             worldOrigin: screen.frame.origin,
             textures: textures,
-            seed: seed
+            seed: seed,
+            particleCount: particleCountOverride
         )
         self.simulation = sim
         if let metalContext {
@@ -65,7 +73,9 @@ final class SnowCanvasView: NSView {
         wantsLayer = true
         layerContentsRedrawPolicy = .never
         surfaceRenderer?.configure(layer: metalLayer, enableEDR: supportsEDR)
-        refreshWallpaper(for: screen)
+        if captureWallpaper {
+            refreshWallpaper(for: screen)
+        }
         metalLayer.opacity = 0
     }
 
@@ -108,13 +118,24 @@ final class SnowCanvasView: NSView {
                 height: bounds.height,
                 worldOrigin: origin,
                 textures: textures,
-                seed: seed ^ UInt64(max(1, Int(bounds.width) * 13 + Int(bounds.height) * 7))
+                seed: seed ^ UInt64(max(1, Int(bounds.width) * 13 + Int(bounds.height) * 7)),
+                particleCount: particleCountOverride
             )
             simulation.lightDirection = lightDir
         }
         if pacing != .paused {
             updateDrawableMetrics()
         }
+    }
+
+    /// Celebratory upward snow vortex inside the interactive installer card when clicking Install.
+    func triggerSwirlBurst() {
+        let cx = bounds.midX
+        let cy = bounds.midY
+        let r = min(bounds.width, bounds.height) * 0.24
+        simulation.fluid.splatJet(x: cx - r, y: cy + 28, vx: 180, vy: -260, radius: 56, strength: 1.25)
+        simulation.fluid.splatJet(x: cx + r, y: cy + 18, vx: -180, vy: -260, radius: 56, strength: 1.25)
+        simulation.fluid.splatJet(x: cx, y: cy + 54, vx: 0, vy: -310, radius: 68, strength: 1.35)
     }
 
     func updateWorldOrigin(_ origin: CGPoint) {
