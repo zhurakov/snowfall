@@ -7,7 +7,33 @@ enum SnowRenderPacing: Equatable {
     case full60fps
 }
 
-/// Single-layer Metal snow canvas with EDR crystal sparkles, Wallpaper IBL, cursor wakes & window snow crests.
+/// Lightweight click-through companion Metal view for foreground 3D-depth snowflakes floating in front of windows.
+final class ForegroundSnowView: NSView {
+    let metalLayer = CAMetalLayer()
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .never
+        metalLayer.opacity = 0
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func makeBackingLayer() -> CALayer {
+        metalLayer
+    }
+}
+
+/// Single-simulation Metal snow canvas supporting 3D Depth Sandwich (behind + in front of windows),
+/// EDR crystal sparkles, Wallpaper IBL, cursor wakes & window snow crests.
 final class SnowCanvasView: NSView {
     var onRequestLiveWindowSync: (() -> Void)?
 
@@ -19,12 +45,15 @@ final class SnowCanvasView: NSView {
     private let captureWallpaper: Bool
     private let metalLayer = CAMetalLayer()
     private let surfaceRenderer: MetalSnowSurfaceRenderer?
+    private let frontRenderer: MetalSnowSurfaceRenderer?
+    private weak var foregroundView: ForegroundSnowView?
     private var displayLink: CADisplayLink?
     private var lastTimestamp: CFTimeInterval = 0
     private var lastWindowSyncTime: CFTimeInterval = 0
     private var lastLiveDragPoll: CFTimeInterval = 0
     private var prevCursorLocal: CGPoint?
     private(set) var pacing: SnowRenderPacing = .paused
+    private(set) var layerMode: SnowLayerMode = .depth3D
     private var conserveEnergy = false
     private var supportsEDR = false
     private var stateGeneration: UInt64 = 0
@@ -59,14 +88,23 @@ final class SnowCanvasView: NSView {
             seed: seed,
             particleCount: particleCountOverride
         )
+        if !captureWallpaper {
+            sim.layerMode = .behindWindows
+            self.layerMode = .behindWindows
+        }
         self.simulation = sim
+
         if let metalContext {
             self.surfaceRenderer = MetalSnowSurfaceRenderer(
                 context: metalContext,
                 initialCapacity: sim.maxInstanceCapacity
             )
+            self.frontRenderer = captureWallpaper
+                ? MetalSnowSurfaceRenderer(context: metalContext, initialCapacity: 128)
+                : nil
         } else {
             self.surfaceRenderer = nil
+            self.frontRenderer = nil
         }
 
         super.init(frame: frame)
@@ -86,6 +124,26 @@ final class SnowCanvasView: NSView {
 
     override func makeBackingLayer() -> CALayer {
         metalLayer
+    }
+
+    func attachForegroundView(_ view: ForegroundSnowView) {
+        foregroundView = view
+        frontRenderer?.configure(layer: view.metalLayer, enableEDR: false)
+        if pacing != .paused {
+            updateDrawableMetrics()
+            syncPlaneOpacities(animated: false)
+        }
+    }
+
+    func setLayerMode(_ mode: SnowLayerMode, animated: Bool) {
+        guard layerMode != mode else { return }
+        layerMode = mode
+        simulation.layerMode = mode
+        if pacing != .paused {
+            updateDrawableMetrics()
+            stepAndRender(timestamp: CACurrentMediaTime())
+            syncPlaneOpacities(animated: animated)
+        }
     }
 
     override func viewDidMoveToWindow() {
@@ -113,7 +171,7 @@ final class SnowCanvasView: NSView {
         if abs(bounds.width - simulation.width) > 0.5 || abs(bounds.height - simulation.height) > 0.5 {
             let origin = window?.frame.origin ?? simulation.worldOrigin
             let lightDir = simulation.lightDirection
-            simulation = SnowSimulation(
+            let newSim = SnowSimulation(
                 width: bounds.width,
                 height: bounds.height,
                 worldOrigin: origin,
@@ -121,7 +179,9 @@ final class SnowCanvasView: NSView {
                 seed: seed ^ UInt64(max(1, Int(bounds.width) * 13 + Int(bounds.height) * 7)),
                 particleCount: particleCountOverride
             )
-            simulation.lightDirection = lightDir
+            newSim.lightDirection = lightDir
+            newSim.layerMode = layerMode
+            simulation = newSim
         }
         if pacing != .paused {
             updateDrawableMetrics()
@@ -146,7 +206,9 @@ final class SnowCanvasView: NSView {
         supportsEDR = screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1.05
         guard let surfaceRenderer else { return }
         surfaceRenderer.requestWallpaperUpdate(for: screen) { [weak self] lightDir in
-            self?.simulation.lightDirection = lightDir
+            guard let self else { return }
+            self.simulation.lightDirection = lightDir
+            self.frontRenderer?.syncIBL(from: surfaceRenderer)
         }
     }
 
@@ -166,11 +228,13 @@ final class SnowCanvasView: NSView {
         }
     }
 
-    /// Updates pacing tier; hides paused layer so a stale frozen frame is never glimpsed when moving windows.
     func setPacing(_ target: SnowRenderPacing, animated: Bool) {
         if pacing == target {
             if target == .paused && !animated && displayLink != nil {
-                setOpacityImmediate(0.0)
+                setLayerOpacityImmediate(metalLayer, 0.0)
+                if let fgLayer = foregroundView?.metalLayer {
+                    setLayerOpacityImmediate(fgLayer, 0.0)
+                }
                 stopDisplayLink()
             }
             return
@@ -194,62 +258,104 @@ final class SnowCanvasView: NSView {
 
             let firstReveal = !hasAppearedOnce
             hasAppearedOnce = true
-            if firstReveal {
-                animateOpacity(to: 1.0, duration: 0.60)
-            } else if animated {
-                animateOpacity(to: 1.0, duration: 0.45)
-            } else if wasPaused {
-                animateOpacity(to: 1.0, duration: 0.24)
-            } else {
-                setOpacityImmediate(1.0)
-            }
+            let duration: CFTimeInterval = firstReveal ? 0.60 : (animated ? 0.45 : (wasPaused ? 0.24 : 0.0))
+            syncPlaneOpacities(animated: duration > 0, durationOverride: duration)
         } else {
             if animated, window != nil, displayLink != nil {
-                animateOpacity(to: 0.0, duration: 0.36)
+                animateLayerOpacity(metalLayer, to: 0.0, duration: 0.36)
+                if let fgLayer = foregroundView?.metalLayer {
+                    animateLayerOpacity(fgLayer, to: 0.0, duration: 0.36)
+                }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.38) { [weak self] in
                     guard let self, self.stateGeneration == token, self.pacing == .paused else { return }
                     self.stopDisplayLink()
                 }
             } else {
-                setOpacityImmediate(0.0)
+                setLayerOpacityImmediate(metalLayer, 0.0)
+                if let fgLayer = foregroundView?.metalLayer {
+                    setLayerOpacityImmediate(fgLayer, 0.0)
+                }
                 stopDisplayLink()
+            }
+        }
+    }
+
+    private var usesBackPlane: Bool {
+        layerMode == .behindWindows || layerMode == .depth3D || foregroundView == nil
+    }
+
+    private var usesFrontPlane: Bool {
+        foregroundView != nil && (layerMode == .depth3D || layerMode == .aboveWindows)
+    }
+
+    private func syncPlaneOpacities(animated: Bool, durationOverride: CFTimeInterval = 0.28) {
+        let backTarget: Float = usesBackPlane ? 1.0 : 0.0
+        let frontTarget: Float = usesFrontPlane ? 1.0 : 0.0
+        if animated {
+            animateLayerOpacity(metalLayer, to: backTarget, duration: durationOverride)
+            if let fgLayer = foregroundView?.metalLayer {
+                animateLayerOpacity(fgLayer, to: frontTarget, duration: durationOverride)
+            }
+        } else {
+            setLayerOpacityImmediate(metalLayer, backTarget)
+            if let fgLayer = foregroundView?.metalLayer {
+                setLayerOpacityImmediate(fgLayer, frontTarget)
             }
         }
     }
 
     private func updateDrawableMetrics() {
         let backing = window?.backingScaleFactor ?? 2.0
-        let wantEDR = supportsEDR && !conserveEnergy
+        let wantEDR = supportsEDR && !conserveEnergy && usesBackPlane
         surfaceRenderer?.setEDRMode(on: metalLayer, enabled: wantEDR)
-
-        // 1.35x Retina scale for rgba16Float EDR keeps unified VRAM lean while preserving crystal edges.
-        let targetScale: CGFloat
-        if conserveEnergy {
-            targetScale = min(backing, 1.20)
-        } else if wantEDR {
-            targetScale = min(backing, 1.35)
-        } else {
-            targetScale = min(backing, 1.50)
-        }
-
-        let widthPx = max(1, round(bounds.width * targetScale))
-        let heightPx = max(1, round(bounds.height * targetScale))
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        metalLayer.contentsScale = targetScale
-        let newSize = CGSize(width: widthPx, height: heightPx)
-        if metalLayer.drawableSize != newSize {
-            metalLayer.drawableSize = newSize
+
+        if usesBackPlane {
+            let targetScale: CGFloat = conserveEnergy
+                ? min(backing, 1.20)
+                : (wantEDR ? min(backing, 1.35) : min(backing, 1.50))
+            metalLayer.contentsScale = targetScale
+            let backSize = CGSize(
+                width: max(1, round(bounds.width * targetScale)),
+                height: max(1, round(bounds.height * targetScale))
+            )
+            if metalLayer.drawableSize != backSize {
+                metalLayer.drawableSize = backSize
+            }
+        } else {
+            // Release back-plane VRAM when running strictly in `Above Windows` mode.
+            metalLayer.wantsExtendedDynamicRangeContent = false
+            metalLayer.drawableSize = CGSize(width: 1, height: 1)
         }
+
+        if let fgLayer = foregroundView?.metalLayer {
+            if usesFrontPlane {
+                // SDR `.bgra8Unorm` at 1.25x scale keeps foreground bokeh & crystals crisp in ~9 MB instead of 52 MB.
+                let fgScale = conserveEnergy ? min(backing, 1.05) : min(backing, 1.25)
+                fgLayer.contentsScale = fgScale
+                let fgSize = CGSize(
+                    width: max(1, round(bounds.width * fgScale)),
+                    height: max(1, round(bounds.height * fgScale))
+                )
+                if fgLayer.drawableSize != fgSize {
+                    fgLayer.drawableSize = fgSize
+                }
+            } else {
+                // Release front-plane VRAM completely when running in `Behind Windows` mode.
+                fgLayer.drawableSize = CGSize(width: 1, height: 1)
+            }
+        }
+
         CATransaction.commit()
     }
 
-    private func animateOpacity(to target: Float, duration: CFTimeInterval) {
-        let current = metalLayer.presentation()?.opacity ?? metalLayer.opacity
+    private func animateLayerOpacity(_ layer: CALayer, to target: Float, duration: CFTimeInterval) {
+        let current = layer.presentation()?.opacity ?? layer.opacity
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        metalLayer.opacity = target
+        layer.opacity = target
         CATransaction.commit()
 
         let fade = CABasicAnimation(keyPath: "opacity")
@@ -257,14 +363,14 @@ final class SnowCanvasView: NSView {
         fade.toValue = target
         fade.duration = duration
         fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        metalLayer.add(fade, forKey: "snowFade")
+        layer.add(fade, forKey: "snowFade")
     }
 
-    private func setOpacityImmediate(_ target: Float) {
-        metalLayer.removeAnimation(forKey: "snowFade")
+    private func setLayerOpacityImmediate(_ layer: CALayer, _ target: Float) {
+        layer.removeAnimation(forKey: "snowFade")
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        metalLayer.opacity = target
+        layer.opacity = target
         CATransaction.commit()
     }
 
@@ -291,11 +397,11 @@ final class SnowCanvasView: NSView {
         lastTimestamp = 0
         prevCursorLocal = nil
         if pacing == .paused {
-            // Release multi-MB IOSurface drawables back to Unified Memory while hidden & paused!
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             metalLayer.wantsExtendedDynamicRangeContent = false
             metalLayer.drawableSize = CGSize(width: 1, height: 1)
+            foregroundView?.metalLayer.drawableSize = CGSize(width: 1, height: 1)
             CATransaction.commit()
         }
     }
@@ -314,7 +420,7 @@ final class SnowCanvasView: NSView {
         }
         lastTimestamp = timestamp
 
-        // Track passive cursor aerodynamics (zero permissions, zero input interception).
+        // Passive cursor aerodynamics (zero permissions, zero input interception).
         if let winFrame = window?.frame {
             let mouseGlobal = NSEvent.mouseLocation
             let localPt = CGPoint(x: mouseGlobal.x - winFrame.minX, y: winFrame.maxY - mouseGlobal.y)
@@ -327,7 +433,7 @@ final class SnowCanvasView: NSView {
         }
 
         // Responsive 20 Hz window-rect sync while user is actively dragging with a mouse button pressed!
-        if NSEvent.pressedMouseButtons != 0, timestamp - lastLiveDragPoll >= 0.05 {
+        if captureWallpaper, NSEvent.pressedMouseButtons != 0, timestamp - lastLiveDragPoll >= 0.05 {
             lastLiveDragPoll = timestamp
             onRequestLiveWindowSync?()
         }
@@ -335,19 +441,66 @@ final class SnowCanvasView: NSView {
         let syncedTime = CGFloat(max(0, timestamp - windEpoch))
         simulation.step(dt: dt, syncedWindTime: syncedTime)
 
-        guard let surfaceRenderer else { return }
         let maxAirborne = conserveEnergy
             ? max(240, Int(Double(simulation.particles.count) * 0.68))
             : simulation.particles.count
         let liveEDR = window?.screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1.0
         let potentialEDR = window?.screen?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1.0
         let headroom = liveEDR > 1.02 ? liveEDR : min(potentialEDR, 1.48)
-        surfaceRenderer.render(
-            simulation: simulation,
-            into: metalLayer,
-            viewportSize: bounds.size,
-            maxAirborneParticles: maxAirborne,
-            edrHeadroom: headroom
-        )
+
+        switch layerMode {
+        case .behindWindows:
+            surfaceRenderer?.render(
+                simulation: simulation,
+                into: metalLayer,
+                viewportSize: bounds.size,
+                maxAirborneParticles: maxAirborne,
+                edrHeadroom: headroom,
+                planeFilter: .all(opacityScale: 1.0)
+            )
+        case .depth3D:
+            surfaceRenderer?.render(
+                simulation: simulation,
+                into: metalLayer,
+                viewportSize: bounds.size,
+                maxAirborneParticles: maxAirborne,
+                edrHeadroom: headroom,
+                planeFilter: .backgroundOnly
+            )
+            if let fgLayer = foregroundView?.metalLayer, let frontRenderer {
+                frontRenderer.syncIBL(from: surfaceRenderer!)
+                frontRenderer.render(
+                    simulation: simulation,
+                    into: fgLayer,
+                    viewportSize: bounds.size,
+                    maxAirborneParticles: maxAirborne,
+                    edrHeadroom: 1.0,
+                    planeFilter: .foregroundOnly(opacityScale: 0.62)
+                )
+            }
+        case .aboveWindows:
+            if let fgLayer = foregroundView?.metalLayer, let frontRenderer {
+                if let surfaceRenderer {
+                    frontRenderer.syncIBL(from: surfaceRenderer)
+                }
+                frontRenderer.render(
+                    simulation: simulation,
+                    into: fgLayer,
+                    viewportSize: bounds.size,
+                    maxAirborneParticles: maxAirborne,
+                    edrHeadroom: 1.0,
+                    planeFilter: .all(opacityScale: 0.72)
+                )
+            } else {
+                surfaceRenderer?.render(
+                    simulation: simulation,
+                    into: metalLayer,
+                    viewportSize: bounds.size,
+                    maxAirborneParticles: maxAirborne,
+                    edrHeadroom: headroom,
+                    planeFilter: .all(opacityScale: 1.0)
+                )
+            }
+        }
     }
 }

@@ -435,6 +435,41 @@ enum SelfTest {
             "DMG/Downloads->Install UI, /Applications->Overlay, Retina TIFF 520x320@1x + 1040x640@2x"
         )
 
+        // 3D Depth Sandwich split (`backgroundOnly` vs `foregroundOnly`) & full-screen Menu Bar / Dock margin visibility:
+        let depthSim = SnowSimulation(width: 1637, height: 1024, textures: textures, seed: 0x3DDE97)
+        var instBuf = [SnowInstance](repeating: SnowInstance(
+            x: 0, y: 0, size: 0, rotation: 0, tiltScale: 1, motionStretch: 1, velAngle: 0, packedStyle: 0
+        ), count: depthSim.maxInstanceCapacity)
+        let bgCount = instBuf.withUnsafeMutableBufferPointer { buf in
+            depthSim.fillInstances(
+                into: buf.baseAddress!,
+                maxBufferCapacity: buf.count,
+                maxAirborneCount: depthSim.particles.count,
+                planeFilter: .backgroundOnly
+            )
+        }
+        let fgCount = instBuf.withUnsafeMutableBufferPointer { buf in
+            depthSim.fillInstances(
+                into: buf.baseAddress!,
+                maxBufferCapacity: buf.count,
+                maxAirborneCount: depthSim.particles.count,
+                planeFilter: .foregroundOnly(opacityScale: 0.62)
+            )
+        }
+        let fullScreenRegion = CGRect(x: 0, y: 0, width: 1637, height: 1024)
+        let zoomedWindowWithMenuAndDock = [CGRect(x: 0, y: 37, width: 1637, height: 912)]
+        let marginsExposed = AppDelegate.uncoveredFraction(in: fullScreenRegion, blockers: zoomedWindowWithMenuAndDock)
+        check(
+            "3d-depth-planes-and-margin-visibility",
+            bgCount + fgCount == depthSim.particles.count
+                && fgCount >= 24 && fgCount <= 56
+                && marginsExposed > 0.05,
+            String(
+                format: "back=%d + front=%d == %d total, menu+dock exposed=%.1f%%",
+                bgCount, fgCount, depthSim.particles.count, marginsExposed * 100.0
+            )
+        )
+
         let passed = failures.isEmpty
         lines.append("")
         lines.append(passed ? "SELF-TEST PASSED" : "SELF-TEST FAILED: \(failures.joined(separator: ", "))")

@@ -357,7 +357,12 @@ final class MetalSnowSurfaceRenderer {
 
     init(context: MetalSnowContext, initialCapacity: Int) {
         self.context = context
-        ensureCapacity(max(initialCapacity, 512))
+        ensureCapacity(max(initialCapacity, 128))
+    }
+
+    func syncIBL(from primary: MetalSnowSurfaceRenderer) {
+        iblTexture = primary.iblTexture
+        lightDirection = primary.lightDirection
     }
 
     func configure(layer: CAMetalLayer, enableEDR: Bool) {
@@ -424,7 +429,8 @@ final class MetalSnowSurfaceRenderer {
         into layer: CAMetalLayer,
         viewportSize: CGSize,
         maxAirborneParticles: Int,
-        edrHeadroom: CGFloat
+        edrHeadroom: CGFloat,
+        planeFilter: SnowPlaneFilter = .all(opacityScale: 1.0)
     ) {
         guard viewportSize.width > 1, viewportSize.height > 1 else { return }
 
@@ -458,7 +464,8 @@ final class MetalSnowSurfaceRenderer {
         let activeCount = simulation.fillInstances(
             into: ptr,
             maxBufferCapacity: capacity,
-            maxAirborneCount: maxAirborneParticles
+            maxAirborneCount: maxAirborneParticles,
+            planeFilter: planeFilter
         )
 
         passDescriptor.colorAttachments[0].texture = drawable.texture

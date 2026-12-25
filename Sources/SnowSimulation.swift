@@ -77,6 +77,26 @@ enum DepthBand: Int, CaseIterable, Sendable {
     }
 }
 
+enum SnowLayerMode: String, CaseIterable, Sendable {
+    case depth3D = "depth3D"
+    case behindWindows = "behindWindows"
+    case aboveWindows = "aboveWindows"
+
+    var menuTitle: String {
+        switch self {
+        case .depth3D: return "3D Depth (Behind & In Front)"
+        case .behindWindows: return "Behind Windows"
+        case .aboveWindows: return "Above Windows"
+        }
+    }
+}
+
+enum SnowPlaneFilter: Equatable, Sendable {
+    case all(opacityScale: CGFloat)
+    case backgroundOnly
+    case foregroundOnly(opacityScale: CGFloat)
+}
+
 /// 32-byte GPU instance record matching the Metal shader struct layout byte-for-byte.
 struct SnowInstance: Sendable {
     var x: Float
@@ -115,6 +135,7 @@ struct SnowParticle: Sendable {
     var textureIndex: Int
     var band: DepthBand
     var isCrystalline: Bool
+    var isFrontPlane: Bool
     var phase: CGFloat
     var flutterClock: CGFloat
     var flutterFreq: CGFloat
@@ -152,6 +173,7 @@ final class SnowSimulation: @unchecked Sendable {
     let width: CGFloat
     let height: CGFloat
     var worldOrigin: CGPoint
+    var layerMode: SnowLayerMode = .depth3D
     var lightDirection = CGPoint(x: -0.55, y: -0.83) {
         didSet {
             lightAngle = atan2(lightDirection.y, lightDirection.x)
@@ -209,8 +231,10 @@ final class SnowSimulation: @unchecked Sendable {
 
         for index in 0..<count {
             let band = SnowSimulation.band(for: index, total: count)
+            let isFront = (band == .foreground) || (band == .near && (index % 3 == 0))
             built.append(Self.makeParticle(
                 band: band,
+                isFrontPlane: isFront,
                 width: safeW,
                 height: safeH,
                 worldOrigin: worldOrigin,
@@ -250,19 +274,26 @@ final class SnowSimulation: @unchecked Sendable {
         wind.setTime(time)
     }
 
-    /// Injects smooth cursor air wake & brushes snow off window rims ONLY when cursor is over exposed wallpaper!
+    /// Injects smooth cursor air wake & brushes snow off window rims on exposed desktop (plus gentle front-plane wake when applicable).
     func injectCursorMotion(x: CGFloat, y: CGFloat, vx: CGFloat, vy: CGFloat) {
         guard x >= -24, x <= width + 24, y >= -24, y <= height + 24 else { return }
         let speed = hypot(vx, vy)
         guard speed > 115.0 else { return }
-        guard ledges.isCursorOverExposedDesktop(x: x, y: y) else { return }
 
-        let ramp = Float(min(1.0, (speed - 115.0) / 460.0))
-        fluid.splatJet(x: x, y: y, vx: vx * 0.54, vy: vy * 0.54, radius: 50.0, strength: ramp * 0.94)
+        let overDesktop = ledges.isCursorOverExposedDesktop(x: x, y: y)
+        if overDesktop {
+            let ramp = Float(min(1.0, (speed - 115.0) / 460.0))
+            fluid.splatJet(x: x, y: y, vx: vx * 0.54, vy: vy * 0.54, radius: 50.0, strength: ramp * 0.94)
 
-        let brushed = ledges.brushCursor(x: x, y: y, vx: vx, vy: vy)
-        if !brushed.isEmpty {
-            spawnShedParticles(brushed)
+            if layerMode != .aboveWindows {
+                let brushed = ledges.brushCursor(x: x, y: y, vx: vx, vy: vy)
+                if !brushed.isEmpty {
+                    spawnShedParticles(brushed)
+                }
+            }
+        } else if layerMode == .aboveWindows {
+            let ramp = Float(min(1.0, (speed - 115.0) / 460.0))
+            fluid.splatJet(x: x, y: y, vx: vx * 0.46, vy: vy * 0.46, radius: 46.0, strength: ramp * 0.68)
         }
     }
 
@@ -364,8 +395,17 @@ final class SnowSimulation: @unchecked Sendable {
             p.x += p.vx * dt
             p.y += p.vy * dt
 
-            // Mid/near flakes can gently settle along uncovered window top rims!
-            if p.band == .midFar || p.band == .mid || p.band == .near {
+            // Background mid/near flakes gently settle along uncovered window top rims; front-plane flakes glide past in front!
+            let canSettleOnLedge: Bool
+            switch layerMode {
+            case .aboveWindows:
+                canSettleOnLedge = false
+            case .behindWindows:
+                canSettleOnLedge = (p.band == .midFar || p.band == .mid || p.band == .near)
+            case .depth3D:
+                canSettleOnLedge = !p.isFrontPlane && (p.band == .midFar || p.band == .mid || p.band == .near)
+            }
+            if canSettleOnLedge {
                 if ledges.trySettleFlake(prevX: prevX, prevY: prevY, newX: p.x, newY: p.y, flakeSize: p.size) {
                     recycle(&p)
                     particles[i] = p
@@ -455,45 +495,79 @@ final class SnowSimulation: @unchecked Sendable {
         }
     }
 
-    /// Writes settled window crests + active flakes + shed powder puffs into a single Metal instance buffer.
+    /// Writes settled window crests + active flakes + shed powder puffs into a Metal instance buffer filtered by depth plane.
     @discardableResult
-    func fillInstances(into dst: UnsafeMutablePointer<SnowInstance>, maxBufferCapacity: Int, maxAirborneCount: Int) -> Int {
+    func fillInstances(
+        into dst: UnsafeMutablePointer<SnowInstance>,
+        maxBufferCapacity: Int,
+        maxAirborneCount: Int,
+        planeFilter: SnowPlaneFilter = .all(opacityScale: 1.0)
+    ) -> Int {
         guard maxBufferCapacity > 0 else { return 0 }
         var written = 0
 
-        // 1. Settled snow crests along uncovered window top edges (drawn first so foreground flakes pass in front).
-        let crestBudget = min(Self.maxCrestInstances, maxBufferCapacity / 3)
-        written += ledges.fillCrestInstances(
-            into: dst,
-            maxCount: crestBudget,
-            clumpIndices: clumpIndices
-        )
+        let includeCrests: Bool
+        let opacityMultiplier: CGFloat
+        switch planeFilter {
+        case .all(let scale):
+            includeCrests = (layerMode != .aboveWindows)
+            opacityMultiplier = scale
+        case .backgroundOnly:
+            includeCrests = true
+            opacityMultiplier = 1.0
+        case .foregroundOnly(let scale):
+            includeCrests = false
+            opacityMultiplier = scale
+        }
 
-        // 2. Main airborne snowfall across all 6 depth bands.
+        // 1. Settled snow crests along uncovered window top edges.
+        if includeCrests {
+            let crestBudget = min(Self.maxCrestInstances, maxBufferCapacity / 3)
+            written += ledges.fillCrestInstances(
+                into: dst,
+                maxCount: crestBudget,
+                clumpIndices: clumpIndices
+            )
+        }
+
+        // 2. Airborne snowfall filtered by plane (`all`, `backgroundOnly`, or `foregroundOnly`).
         let total = particles.count
-        let airborneTarget = min(total, maxAirborneCount, maxBufferCapacity - written)
-        if airborneTarget > 0 {
-            if airborneTarget >= total {
-                for i in 0..<total {
-                    dst[written + i] = Self.packInstance(particles[i])
+        let strideCount = max(1, min(total, maxAirborneCount))
+        if strideCount > 0, written < maxBufferCapacity {
+            let useAllIndices = (strideCount >= total)
+            let loopBound = useAllIndices ? total : strideCount
+            for outIdx in 0..<loopBound {
+                if written >= maxBufferCapacity { break }
+                let srcIdx = useAllIndices ? outIdx : ((outIdx * total) / strideCount)
+                let p = particles[srcIdx]
+                switch planeFilter {
+                case .all:
+                    break
+                case .backgroundOnly:
+                    if p.isFrontPlane { continue }
+                case .foregroundOnly:
+                    if !p.isFrontPlane { continue }
                 }
-                written += total
-            } else {
-                for outIdx in 0..<airborneTarget {
-                    let srcIdx = (outIdx * total) / airborneTarget
-                    dst[written + outIdx] = Self.packInstance(particles[srcIdx])
-                }
-                written += airborneTarget
+                dst[written] = Self.packInstance(p, opacityScale: opacityMultiplier)
+                written += 1
             }
         }
 
         // 3. Swirling shed snow puffs detached from moved/brushed window rims.
-        for sp in shedParticles {
+        for (idx, sp) in shedParticles.enumerated() {
             if written >= maxBufferCapacity { break }
+            switch planeFilter {
+            case .all:
+                break
+            case .backgroundOnly:
+                if idx & 1 == 1 { continue }
+            case .foregroundOnly:
+                if idx & 1 == 0 { continue }
+            }
             let lifeT = max(0, min(1, sp.age / max(sp.lifetime, 0.1)))
             let fadeIn = min(1.0, sp.age * 7.0)
             let fadeOut = 1.0 - lifeT * lifeT
-            let alpha = 0.74 * fadeIn * fadeOut
+            let alpha = 0.74 * fadeIn * fadeOut * opacityMultiplier
             let op = UInt32(max(0, min(255, Int((alpha * 255.0).rounded()))))
             if op == 0 { continue }
 
@@ -519,9 +593,9 @@ final class SnowSimulation: @unchecked Sendable {
     }
 
     @inline(__always)
-    private static func packInstance(_ p: SnowParticle) -> SnowInstance {
+    private static func packInstance(_ p: SnowParticle, opacityScale: CGFloat = 1.0) -> SnowInstance {
         let tile = UInt32(p.textureIndex & 0xFF)
-        let op = UInt32(max(0, min(255, Int((p.opacity * 255.0).rounded()))))
+        let op = UInt32(max(0, min(255, Int((p.opacity * opacityScale * 255.0).rounded()))))
         let gl = UInt32(max(0, min(255, Int((p.glint * 255.0).rounded()))))
         let wm = UInt32(max(0, min(255, Int((p.band.warmth * 255.0).rounded()))))
         let style = tile | (op << 8) | (gl << 16) | (wm << 24)
@@ -568,8 +642,10 @@ final class SnowSimulation: @unchecked Sendable {
     }
 
     private func recycle(_ p: inout SnowParticle) {
+        let keepFront = p.isFrontPlane
         p = Self.makeParticle(
             band: p.band,
+            isFrontPlane: keepFront,
             width: width,
             height: height,
             worldOrigin: worldOrigin,
@@ -588,6 +664,7 @@ final class SnowSimulation: @unchecked Sendable {
 
     private static func makeParticle(
         band: DepthBand,
+        isFrontPlane: Bool,
         width: CGFloat,
         height: CGFloat,
         worldOrigin: CGPoint,
@@ -682,6 +759,7 @@ final class SnowSimulation: @unchecked Sendable {
             textureIndex: textureIndex,
             band: band,
             isCrystalline: kind.isCrystalline,
+            isFrontPlane: isFrontPlane,
             phase: rng.range(0, CGFloat.pi * 2),
             flutterClock: flutterClock,
             flutterFreq: rng.range(1.05, 2.45) * (0.75 + band.depth * 0.35),

@@ -2,9 +2,12 @@ import AppKit
 import QuartzCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private static let layerModeDefaultsKey = "SnowfallLayerMode"
+
     private var installer: InstallerWindowController?
     private var statusBar: StatusBarController?
-    private var windows: [OverlayWindow] = []
+    private var backWindows: [OverlayWindow] = []
+    private var frontWindows: [OverlayWindow] = []
     private var screens: [NSScreen] = []
     private var canvases: [SnowCanvasView] = []
     private var textures: [FlakeTexture] = []
@@ -13,7 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var currentPollInterval: TimeInterval = 0
     private var pollTickCounter: UInt64 = 0
     private let windEpoch = CACurrentMediaTime()
-    private var graceUntil: CFTimeInterval = 0
+    private var layerMode: SnowLayerMode = .depth3D
     private var userPaused = false
     private var asleep = false
     private var screensAsleep = false
@@ -37,7 +40,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         NSApp.setActivationPolicy(.accessory)
 
-        statusBar = StatusBarController()
+        if let saved = UserDefaults.standard.string(forKey: Self.layerModeDefaultsKey),
+           let parsed = SnowLayerMode(rawValue: saved) {
+            layerMode = parsed
+        }
+
+        statusBar = StatusBarController(initialMode: layerMode)
+        statusBar?.onSelectLayerMode = { [weak self] mode in
+            self?.applyLayerMode(mode)
+        }
         statusBar?.onTogglePause = { [weak self] in
             self?.toggleUserPause()
         }
@@ -45,7 +56,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
         }
 
-        graceUntil = CACurrentMediaTime() + 2.5
         rebuildOverlays()
         observeEnvironment()
         applyEnergyPolicy()
@@ -58,6 +68,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    private func applyLayerMode(_ mode: SnowLayerMode) {
+        guard layerMode != mode else { return }
+        layerMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: Self.layerModeDefaultsKey)
+        statusBar?.setLayerMode(mode)
+        syncWindowVisibilityForMode()
+        canvases.forEach { $0.setLayerMode(mode, animated: true) }
+        applyRunningState(animatedUserTransition: true, checkWallpaper: false)
+    }
+
+    private func syncWindowVisibilityForMode() {
+        for index in screens.indices {
+            if layerMode == .behindWindows {
+                frontWindows[index].orderOut(nil)
+            } else {
+                frontWindows[index].orderFrontRegardless()
+            }
+            backWindows[index].orderFrontRegardless()
+        }
     }
 
     private func observeEnvironment() {
@@ -149,16 +180,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        // Responsive 0.35s wake check while covered-paused; 0.90s window/ledge sync while snowing.
-        let anyCoveredPaused = canvases.contains { $0.pacing == .paused }
-        let desiredInterval: TimeInterval = anyCoveredPaused ? 0.35 : 0.90
+        let anyPaused = canvases.contains { $0.pacing == .paused }
+        let desiredInterval: TimeInterval = anyPaused ? 0.40 : 0.90
         guard abs(currentPollInterval - desiredInterval) > 0.01 || exposureTimer == nil else { return }
 
         exposureTimer?.invalidate()
         let timer = Timer(timeInterval: desiredInterval, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.pollTickCounter &+= 1
-            // Re-check wallpaper file stamp roughly every ~5s (practically free stat call).
             let checkWP = (self.pollTickCounter % 6 == 0)
             self.applyRunningState(animatedUserTransition: false, checkWallpaper: checkWP)
         }
@@ -170,28 +199,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func rebuildOverlays() {
         canvases.forEach { $0.setPacing(.paused, animated: false) }
-        windows.forEach { $0.orderOut(nil) }
-        windows.removeAll()
+        backWindows.forEach { $0.orderOut(nil) }
+        frontWindows.forEach { $0.orderOut(nil) }
+        backWindows.removeAll()
+        frontWindows.removeAll()
         screens.removeAll()
         canvases.removeAll()
 
         for (index, screen) in NSScreen.screens.enumerated() {
-            let window = OverlayWindow(screen: screen)
+            let backWin = OverlayWindow(screen: screen, role: .behindWindows)
+            let frontWin = OverlayWindow(screen: screen, role: .aboveWindows)
+
+            let rect = NSRect(origin: .zero, size: screen.frame.size)
             let canvas = SnowCanvasView(
-                frame: NSRect(origin: .zero, size: screen.frame.size),
+                frame: rect,
                 screen: screen,
                 textures: textures,
                 metalContext: metalContext,
                 seed: 0x51F10A7E &+ UInt64(index) &* 0x9E3779B97F4A7C15,
                 windEpoch: windEpoch
             )
+            let fgView = ForegroundSnowView(frame: rect)
+            fgView.autoresizingMask = [.width, .height]
+            frontWin.contentView = fgView
+
+            canvas.attachForegroundView(fgView)
+            canvas.setLayerMode(layerMode, animated: false)
             canvas.onRequestLiveWindowSync = { [weak self] in
                 self?.applyRunningState(animatedUserTransition: false, checkWallpaper: false)
             }
             canvas.autoresizingMask = [.width, .height]
-            window.contentView = canvas
-            window.orderFrontRegardless()
-            windows.append(window)
+            backWin.contentView = canvas
+
+            backWin.orderFrontRegardless()
+            if layerMode != .behindWindows {
+                frontWin.orderFrontRegardless()
+            }
+
+            backWindows.append(backWin)
+            frontWindows.append(frontWin)
             screens.append(screen)
             canvases.append(canvas)
         }
@@ -202,9 +248,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func toggleUserPause() {
         userPaused.toggle()
-        if !userPaused {
-            graceUntil = CACurrentMediaTime() + 2.0
-        }
         statusBar?.setPaused(userPaused)
         applyRunningState(animatedUserTransition: true, checkWallpaper: false)
         updatePollingTimer()
@@ -221,13 +264,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func applyRunningState(animatedUserTransition: Bool, checkWallpaper: Bool) {
         let globallyBlocked = userPaused || asleep || screensAsleep
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
-        let inGrace = CACurrentMediaTime() < graceUntil
 
-        for index in windows.indices {
-            let window = windows[index]
+        for index in screens.indices {
+            let backWindow = backWindows[index]
+            let frontWindow = frontWindows[index]
             let screen = screens[index]
             let canvas = canvases[index]
-            canvas.updateWorldOrigin(window.frame.origin)
+            canvas.updateWorldOrigin(backWindow.frame.origin)
 
             if checkWallpaper {
                 canvas.refreshWallpaper(for: screen)
@@ -238,29 +281,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 continue
             }
 
-            if !window.occlusionState.contains(.visible) {
+            let backVisible = backWindow.occlusionState.contains(.visible)
+            let frontVisible = (layerMode != .behindWindows) && frontWindow.occlusionState.contains(.visible)
+            if !backVisible && !frontVisible {
                 canvas.setPacing(.paused, animated: false)
                 continue
             }
 
             let snapshot = Self.queryDesktopSnapshot(
-                aboveWindowID: CGWindowID(window.windowNumber),
+                aboveWindowID: CGWindowID(backWindow.windowNumber),
                 screenFrameAppKit: screen.frame,
-                visibleFrameAppKit: screen.visibleFrame,
                 primaryScreenHeight: primaryHeight
             )
+            canvas.updateDesktopWindows(snapshot.localWindows)
 
+            // Never shut off snow on an active desktop when a window is maximized:
+            // - In `3D Depth` and `Above Windows`, foreground flakes remain visible across the screen at 60 fps.
+            // - In `Behind Windows`, snow remains visible in the Menu Bar strip & around the Dock at 30 fps when mostly covered, 60 fps when open.
             let targetPacing: SnowRenderPacing
-            if snapshot.exposedFraction < 0.005 && !inGrace {
-                targetPacing = .paused
-            } else if snapshot.exposedFraction < 0.22 {
-                targetPacing = .peripheral30fps
-            } else {
+            switch layerMode {
+            case .depth3D, .aboveWindows:
                 targetPacing = .full60fps
-            }
-
-            if targetPacing != .paused {
-                canvas.updateDesktopWindows(snapshot.localWindows)
+            case .behindWindows:
+                targetPacing = snapshot.exposedFraction < 0.20 ? .peripheral30fps : .full60fps
             }
             canvas.setPacing(targetPacing, animated: animatedUserTransition)
         }
@@ -273,13 +316,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var localWindows: [DesktopWindowInfo]
     }
 
+    /// Samples uncovered wallpaper across the FULL `screen.frame` (including Menu Bar & Dock strips!)
+    /// and collects open app windows for window-top snow crests.
     private static func queryDesktopSnapshot(
         aboveWindowID: CGWindowID,
         screenFrameAppKit sf: NSRect,
-        visibleFrameAppKit vf: NSRect,
         primaryScreenHeight: CGFloat
     ) -> DesktopSnapshot {
-        guard sf.width > 1, sf.height > 1, vf.width > 1, vf.height > 1, primaryScreenHeight > 0 else {
+        guard sf.width > 1, sf.height > 1, primaryScreenHeight > 0 else {
             return DesktopSnapshot(exposedFraction: 1.0, localWindows: [])
         }
 
@@ -289,12 +333,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             width: sf.width,
             height: sf.height
         )
-        let cgVF = CGRect(
-            x: vf.minX,
-            y: primaryScreenHeight - vf.maxY,
-            width: vf.width,
-            height: vf.height
-        )
 
         let options: CGWindowListOption = [.optionOnScreenAboveWindow, .excludeDesktopElements]
         guard let info = CGWindowListCopyWindowInfo(options, aboveWindowID) as? [[String: Any]],
@@ -302,12 +340,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return DesktopSnapshot(exposedFraction: 1.0, localWindows: [])
         }
 
-        var vfBlockers: [CGRect] = []
+        let selfPID = Int(ProcessInfo.processInfo.processIdentifier)
+        var screenBlockers: [CGRect] = []
         var localWindows: [DesktopWindowInfo] = []
-        vfBlockers.reserveCapacity(min(info.count, 16))
+        screenBlockers.reserveCapacity(min(info.count, 16))
         localWindows.reserveCapacity(min(info.count, 16))
 
         for entry in info {
+            if let ownerPID = entry[kCGWindowOwnerPID as String] as? Int, ownerPID == selfPID {
+                continue
+            }
             guard let layer = entry[kCGWindowLayer as String] as? Int, layer == 0,
                   let alpha = entry[kCGWindowAlpha as String] as? Double, alpha >= 0.92,
                   let dict = entry[kCGWindowBounds as String] as? NSDictionary else {
@@ -316,12 +358,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             var rect = CGRect.zero
             guard CGRectMakeWithDictionaryRepresentation(dict, &rect) else { continue }
 
-            let clippedVF = rect.intersection(cgVF)
-            if !clippedVF.isNull, clippedVF.width > 24, clippedVF.height > 24 {
-                vfBlockers.append(clippedVF)
+            let clippedScreen = rect.intersection(screenCG)
+            if !clippedScreen.isNull, clippedScreen.width > 24, clippedScreen.height > 24 {
+                screenBlockers.append(clippedScreen)
             }
 
-            let clippedScreen = rect.intersection(screenCG)
             if !clippedScreen.isNull, clippedScreen.width > 60, clippedScreen.height > 48,
                let winNum = entry[kCGWindowNumber as String] as? UInt32 {
                 let localRect = CGRect(
@@ -334,7 +375,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        let exposed = vfBlockers.isEmpty ? 1.0 : uncoveredFraction(in: cgVF, blockers: vfBlockers)
+        let exposed = screenBlockers.isEmpty ? 1.0 : uncoveredFraction(in: screenCG, blockers: screenBlockers)
         return DesktopSnapshot(exposedFraction: exposed, localWindows: localWindows)
     }
 
@@ -342,7 +383,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard region.width > 1, region.height > 1 else { return 0 }
         if blockers.isEmpty { return 1.0 }
         let cols = 24
-        let rows = 15
+        let rows = 16
         let stepX = region.width / CGFloat(cols)
         let stepY = region.height / CGFloat(rows)
         var uncovered = 0
