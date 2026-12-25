@@ -229,17 +229,21 @@ enum SelfTest {
         let crystalTilts = stepped.particles.filter(\.isCrystalline).map(\.tiltScale)
         let minTilt = crystalTilts.min() ?? 1
         let maxTilt = crystalTilts.max() ?? 1
-        let bokehTilts = stepped.particles.filter { $0.band == .foreground }.map(\.tiltScale)
-        let bokehRemainsRound = bokehTilts.allSatisfy { abs($0 - 1.0) < 0.001 }
+        let pelletTilts = stepped.particles.filter { textures[$0.textureIndex].kind == .pellet }.map(\.tiltScale)
+        let pelletsRemainRound = pelletTilts.allSatisfy { abs($0 - 1.0) < 0.001 }
+        let noBlurryBokehBlobs = stepped.particles.allSatisfy {
+            textures[$0.textureIndex].kind != .bokeh && $0.size <= 23.0
+        }
 
         check(
             "3d-tumble-and-glint",
-            minTilt < 0.35 && maxTilt > 0.95 && bokehRemainsRound && observedGlints > 0 && observedGlints < 90 * 35,
+            minTilt < 0.35 && maxTilt > 0.95 && pelletsRemainRound && noBlurryBokehBlobs && observedGlints > 0 && observedGlints < 90 * 42,
             String(
-                format: "crystal tilt %.2f...%.2f, bokeh round=%@, sparse glints=%d over 90 frames",
+                format: "crystal tilt %.2f...%.2f, pellets round=%@, noGiantBlobs=%@, sparse glints=%d over 90 frames",
                 minTilt,
                 maxTilt,
-                bokehRemainsRound ? "yes" : "no",
+                pelletsRemainRound ? "yes" : "no",
+                noBlurryBokehBlobs ? "yes" : "FAIL",
                 observedGlints
             )
         )

@@ -332,8 +332,8 @@ final class SnowCanvasView: NSView {
 
         if let fgLayer = foregroundView?.metalLayer {
             if usesFrontPlane {
-                // SDR `.bgra8Unorm` at 1.25x scale keeps foreground bokeh & crystals crisp in ~9 MB instead of 52 MB.
-                let fgScale = conserveEnergy ? min(backing, 1.05) : min(backing, 1.25)
+                // Crisp Retina scale for sharp crystalline arms floating over sharp UI windows.
+                let fgScale = conserveEnergy ? min(backing, 1.25) : min(backing, 1.75)
                 fgLayer.contentsScale = fgScale
                 let fgSize = CGSize(
                     width: max(1, round(bounds.width * fgScale)),
@@ -475,7 +475,7 @@ final class SnowCanvasView: NSView {
                     viewportSize: bounds.size,
                     maxAirborneParticles: maxAirborne,
                     edrHeadroom: 1.0,
-                    planeFilter: .foregroundOnly(opacityScale: 0.62)
+                    planeFilter: .foregroundOnly(opacityScale: 0.90)
                 )
             }
         case .aboveWindows:
@@ -489,7 +489,7 @@ final class SnowCanvasView: NSView {
                     viewportSize: bounds.size,
                     maxAirborneParticles: maxAirborne,
                     edrHeadroom: 1.0,
-                    planeFilter: .all(opacityScale: 0.72)
+                    planeFilter: .all(opacityScale: 0.88)
                 )
             } else {
                 surfaceRenderer?.render(

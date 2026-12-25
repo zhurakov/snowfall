@@ -36,20 +36,20 @@ enum DepthBand: Int, CaseIterable, Sendable {
         case .mist: return 2.4...4.3
         case .far: return 4.0...7.0
         case .midFar: return 6.6...11.0
-        case .mid: return 10.4...16.6
-        case .near: return 15.5...25.5
-        case .foreground: return 40.0...72.0
+        case .mid: return 9.8...15.4
+        case .near: return 13.0...19.5
+        case .foreground: return 14.5...22.0
         }
     }
 
     var opacityRange: ClosedRange<CGFloat> {
         switch self {
-        case .mist: return 0.16...0.30
-        case .far: return 0.24...0.42
-        case .midFar: return 0.34...0.56
-        case .mid: return 0.44...0.70
-        case .near: return 0.52...0.82
-        case .foreground: return 0.11...0.23
+        case .mist: return 0.18...0.32
+        case .far: return 0.28...0.46
+        case .midFar: return 0.40...0.62
+        case .mid: return 0.52...0.76
+        case .near: return 0.64...0.86
+        case .foreground: return 0.70...0.90
         }
     }
 
@@ -231,7 +231,9 @@ final class SnowSimulation: @unchecked Sendable {
 
         for index in 0..<count {
             let band = SnowSimulation.band(for: index, total: count)
-            let isFront = (band == .foreground) || (band == .near && (index % 3 == 0))
+            let isFront = (band == .foreground)
+                || (band == .near && (index % 5 == 0))
+                || (band == .mid && (index % 7 == 0))
             built.append(Self.makeParticle(
                 band: band,
                 isFrontPlane: isFront,
@@ -786,7 +788,11 @@ final class SnowSimulation: @unchecked Sendable {
 
         switch band {
         case .foreground:
-            return pick(bokeh)
+            let r = rng.unit()
+            if r < 0.36 { return pick(dendrite) }
+            if r < 0.62 { return pick(plate) }
+            if r < 0.84 { return pick(aggregate) }
+            return pick(clump)
         case .mist:
             return rng.bool(probability: 0.80) ? pick(pellet) : pick(clump)
         case .far:
