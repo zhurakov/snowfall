@@ -31,22 +31,9 @@
 
 ## Быстрый старт и установка
 
-### Вариант 1 — Готовое приложение (Releases)
+### Сборка и запуск из исходников (1 команда, 0 карантина)
 
-1. Скачайте свежий архив **`Snowfall-macOS-universal.zip`** на странице [**Releases**](../../releases), распакуйте и перетащите `Snowfall.app` в папку `/Applications` («Программы»).
-2. **Важно для первого запуска (особенно на macOS 15 Sequoia, macOS 26 Tahoe и macOS 27+):**
-   Приложение распространяется бесплатно с локальной подписью (`ad-hoc`) без платного сертификата Apple Developer ID, поэтому скачанный из браузера или мессенджера файл macOS помечает карантином Gatekeeper. Чтобы снять его за 5 секунд (нужно сделать **только один раз**):
-   - **Через Терминал (самый быстрый способ на любой версии macOS):**
-     ```sh
-     xattr -cr /Applications/Snowfall.app
-     open /Applications/Snowfall.app
-     ```
-   - **Без Терминала (через интерфейс macOS):**
-     Попробуйте открыть `Snowfall.app` → закройте предупреждение → откройте **Системные настройки → Конфиденциальность и безопасность** (*System Settings → Privacy & Security*), прокрутите в самый низ и нажмите **«Открыть в любом случае»** (*Open Anyway*). *(На macOS 14 Sonoma также работает правый клик по иконке → «Открыть»).*
-
-### Вариант 2 — Сборка из исходников одной командой (0 карантина)
-
-Требуются только стандартные **Xcode Command Line Tools** (`xcode-select --install`), никакие внешние пакеты не нужны:
+Требуются только стандартные **Xcode Command Line Tools** (`xcode-select --install`), никакие внешние пакеты или менеджеры зависимостей не нужны:
 
 ```sh
 git clone https://github.com/zhurakov/snowfall.git
@@ -55,7 +42,20 @@ cd snowfall
 open build/Snowfall.app
 ```
 
-Скрипт `./build.sh` компилирует универсальный бинарник (`arm64` + `x86_64`), процедурно рендерит иконку `AppIcon.icns`, подписывает бандл и прогоняет 23 автоматических теста физики и GPU-шейдеров (`SELF-TEST PASSED`). При локальной сборке карантин Gatekeeper не ставится вообще.
+Скрипт `./build.sh` компилирует универсальный бинарник (`arm64` Apple Silicon + `x86_64` Intel), процедурно рендерит иконку `AppIcon.icns`, подписывает бандл и прогоняет 23 автоматических теста физики и GPU-шейдеров (`SELF-TEST PASSED`). При локальной сборке карантин Gatekeeper не ставится вообще — можно сразу перетащить `build/Snowfall.app` в `/Applications`.
+
+### Передача готового `Snowfall.app` другу (или на другой Mac)
+
+Вы можете просто сжать `build/Snowfall.app` в `.zip` (правый клик → *Сжать «Snowfall»*) и отправить архив.
+**Важно при первом запуске скачанного `.zip` (особенно на macOS 15 Sequoia, macOS 26 Tahoe и macOS 27+):**
+Поскольку приложение подписано локально (`ad-hoc`) без платного сертификата Apple Developer ID, при скачивании из браузера или мессенджера macOS помечает файл карантином Gatekeeper. Чтобы снять его за 5 секунд (**только один раз**):
+- **Через Терминал (самый быстрый способ на любой версии macOS):**
+  ```sh
+  xattr -cr /Applications/Snowfall.app
+  open /Applications/Snowfall.app
+  ```
+- **Без Терминала (через интерфейс macOS):**
+  Попробуйте открыть `Snowfall.app` → закройте предупреждение → откройте **Системные настройки → Конфиденциальность и безопасность** (*System Settings → Privacy & Security*), прокрутите в самый низ и нажмите **«Открыть в любом случае»** (*Open Anyway*). *(На macOS 14 Sonoma также работает правый клик по иконке → «Открыть»).*
 
 ---
 
@@ -169,4 +169,4 @@ build/Snowfall.app/Contents/MacOS/Snowfall --self-test
 - **2D Navier–Stokes Air Wakes & Window Frost Crests:** L1-cached `96×60` incompressible fluid solver swirls snowflakes behind brisk cursor sweeps on open wallpaper, routes wind around open windows, and gathers a delicate frost crest along uncovered window tops that rides gently on slow moves and bursts into swirling powder when shaken, closed, or brushed with the cursor.
 - **Zero Permissions & Ultra-Low Overhead:** Uses `~2.5–4.5%` CPU at 60 fps in full HDR, and `0.0–0.2%` CPU (releasing ~50 MB of drawable VRAM) when windows cover the desktop. Requires **no** Screen Recording, **no** Accessibility, and **no** network access.
 
-**Install / Build:** Download `Snowfall-macOS-universal.zip` from [**Releases**](../../releases) (run `xattr -cr /Applications/Snowfall.app` once to clear Gatekeeper quarantine on unsigned builds), or build locally with `./build.sh` on macOS 14+.
+**Build & Run:** Clone the repo and run `./build.sh && open build/Snowfall.app` on macOS 14+ (Xcode Command Line Tools required). If sharing `Snowfall.app` as a `.zip` across Macs, run `xattr -cr /Applications/Snowfall.app` once to clear Gatekeeper quarantine on unsigned builds.
