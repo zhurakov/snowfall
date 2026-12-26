@@ -199,6 +199,7 @@ final class MetalSnowContext: @unchecked Sendable {
         float2 uv;
         float2 screenUV;
         float crestBaseY;
+        float2 crestBoundsX;
         half2 localPos;
         half opacity;
         half glint;
@@ -206,6 +207,65 @@ final class MetalSnowContext: @unchecked Sendable {
         half bokehFactor;
         uint isCrest [[flat]];
     };
+
+    // Hash & cellular spherical-dome primitives for fluffy cumulus snowdrifts.
+    static inline float snowHash1(float n) {
+        return fract(sin(n * 127.1f + 311.7f) * 43758.5453f);
+    }
+
+    static inline float2 snowHash2(float2 p) {
+        float2 q = float2(dot(p, float2(127.1f, 311.7f)), dot(p, float2(269.5f, 183.3f)));
+        return fract(sin(q) * 43758.5453f);
+    }
+
+    // 1D union of overlapping round snow puffs: convex pillowy tops + crisp tucked creases!
+    static inline float puff1D(float x, float seed) {
+        float i = floor(x);
+        float f = x - i;
+        float best = 0.0f;
+        for (int k = -1; k <= 1; ++k) {
+            float cell = i + float(k);
+            float h = snowHash1(cell + seed * 13.37f);
+            float center = float(k) + 0.18f + 0.64f * h;
+            float invRad = 1.0f / (0.68f + 0.42f * snowHash1(cell + seed * 7.13f + 19.1f));
+            float d = (f - center) * invRad;
+            float dome = sqrt(max(0.0f, 1.0f - d * d));
+            best = max(best, dome * (0.72f + 0.28f * h));
+        }
+        return best;
+    }
+
+    static inline float cumulusProfile(float wx, float seed) {
+        return 0.55f * puff1D(wx * 0.078f, seed)
+             + 0.30f * puff1D(wx * 0.215f, seed + 17.3f)
+             + 0.15f * puff1D(wx * 0.560f, seed + 41.9f);
+    }
+
+    // 2D overlapping cumulus cotton-tuft domes for internal 3D volumetric snow bumps & folds.
+    static inline float puff2DLayer(float2 p, float seed) {
+        float2 ip = floor(p);
+        float2 fp = p - ip;
+        float best = 0.0f;
+        for (int jy = -1; jy <= 1; ++jy) {
+            for (int jx = -1; jx <= 1; ++jx) {
+                float2 off = float2(float(jx), float(jy));
+                float2 h = snowHash2(ip + off + seed);
+                float2 c = off + 0.16f + 0.68f * h;
+                float2 diff = fp - c;
+                diff.y *= 1.28f; // slightly oblate horizontal snow pillows
+                float r2 = dot(diff, diff) * (0.95f + 0.55f * h.x);
+                float dome = sqrt(max(0.0f, 1.0f - r2));
+                best = max(best, dome * (0.76f + 0.24f * h.y));
+            }
+        }
+        return best;
+    }
+
+    static inline float snowTuftField(float2 p, float seed) {
+        return 0.54f * puff2DLayer(p * 0.135f, seed)
+             + 0.31f * puff2DLayer(p * 0.310f + float2(7.3f, 3.1f), seed + 11.0f)
+             + 0.15f * puff2DLayer(p * 0.720f + float2(2.9f, 9.7f), seed + 29.0f);
+    }
 
     vertex VertexOut snowVertex(
         uint vid [[vertex_id]],
@@ -217,13 +277,13 @@ final class MetalSnowContext: @unchecked Sendable {
         uint style = inst.packedStyle;
         uint tile = style & 0xFFu;
 
-        // Tile 255 = Seamless C1-continuous window-top snowdrift ribbon segment (zero discrete beads/granules).
+        // Tile 255 = Sculptural 3-layer cumulus snowbank with rounded macOS window corner wrap!
         if (tile == 255u) {
             bool isRight = (vid == 1u || vid == 3u);
             bool isBottom = (vid >= 2u);
             float wx = isRight ? inst.size : inst.x;
             float hEnd = isRight ? inst.motionStretch : inst.tiltScale;
-            float wy = isBottom ? (inst.y + 4.0f) : (inst.y - hEnd - 2.5f);
+            float wy = isBottom ? (inst.y + 18.0f) : (inst.y - hEnd * 1.28f - 7.5f);
 
             VertexOut out;
             out.position = float4(
@@ -235,12 +295,13 @@ final class MetalSnowContext: @unchecked Sendable {
             out.uv = float2(wx, wy);
             out.screenUV = float2(wx * uniforms.invWidth, wy * uniforms.invHeight);
             out.crestBaseY = inst.y;
-            out.localPos = half2(half(hEnd), half(inst.velAngle));
+            out.crestBoundsX = float2(inst.rotation, inst.velAngle);
+            out.localPos = half2(half(hEnd), half((style >> 8u) & 0xFFu));
             out.opacity = 1.0h;
             out.glint = 0.0h;
             out.warmth = 1.0h;
             out.bokehFactor = 0.0h;
-            out.isCrest = 1u;
+            out.isCrest = 1u + ((style >> 16u) & 1u);
             return out;
         }
 
@@ -278,6 +339,7 @@ final class MetalSnowContext: @unchecked Sendable {
         );
         out.screenUV = float2(world.x * uniforms.invWidth, world.y * uniforms.invHeight);
         out.crestBaseY = 0.0f;
+        out.crestBoundsX = float2(0.0f);
         out.localPos = half2(rotated);
 
         uint col = tile & 7u;
@@ -289,7 +351,6 @@ final class MetalSnowContext: @unchecked Sendable {
         out.opacity = half((style >> 8u) & 0xFFu) * (1.0h / 255.0h);
         out.glint   = half((style >> 16u) & 0xFFu) * (1.0h / 255.0h);
         out.warmth  = half((style >> 24u) & 0xFFu) * (1.0h / 255.0h);
-        // Tiles 56..63 are foreground cinema bokeh discs; larger flakes also refract more wallpaper light.
         out.bokehFactor = (tile >= 56u) ? 1.0h : clamp(half((inst.size - 12.0f) * 0.03f), 0.0h, 0.45h);
         out.isCrest = 0u;
         return out;
@@ -305,38 +366,153 @@ final class MetalSnowContext: @unchecked Sendable {
         if (in.isCrest != 0u) {
             float wx = in.uv.x;
             float wy = in.uv.y;
-            float hBase = float(in.localPos.x);
-            float phase = float(in.localPos.y);
-            float amp = clamp(hBase * 0.28f, 0.0f, 1.0f);
-            float softWave = (0.34f * sin(wx * 0.048f + phase) + 0.16f * sin(wx * 0.135f - phase * 1.4f)) * amp;
-            float h = max(0.0f, hBase + softWave);
-            if (h <= 0.05f) {
+            float winMinX = in.crestBoundsX.x;
+            float winMaxX = in.crestBoundsX.y;
+            float winTopY = in.crestBaseY;
+            bool frontOverhang = (in.isCrest == 2u);
+
+            float hRaw = float(in.localPos.x);
+            float seed = float(in.localPos.y) * 0.17f;
+
+            // 1. Plump radial wrap around macOS 12.5pt rounded window corners (no flat cliff or sharp icicle tip!).
+            const float R = 12.5f;
+            float dLeft  = max(0.0f, (winMinX + R) - wx);
+            float dRight = max(0.0f, wx - (winMaxX - R));
+            float dCorner = max(dLeft, dRight);
+            float clampedDC = min(dCorner, R);
+            float shoulderDrop = R - sqrt(max(0.0f, R * R - clampedDC * clampedDC));
+            float surfaceBaseY = winTopY + shoulderDrop;
+
+            float pastOuter = max(0.0f, dCorner - R);
+            if (!frontOverhang && pastOuter > 0.05f) {
                 return half4(0.0h);
             }
 
-            float topY = in.crestBaseY - h;
-            float d = wy - topY;
-            float feather = smoothstep(-0.35f, 1.45f, d) * smoothstep(0.05f, 0.85f, h);
-            if (feather <= 0.002f) {
+            // Round plump snow cap on the outer 3.4pt overhang past `winMinX`/`winMaxX`:
+            float outerNorm = clamp(pastOuter / 3.4f, 0.0f, 1.0f);
+            float outerRoundCap = frontOverhang ? pow(max(0.0f, 1.0f - outerNorm * outerNorm), 0.42f) : 1.0f;
+            float distFromOuterEdge = min(wx - (winMinX - 3.4f), (winMaxX + 3.4f) - wx);
+            float cornerArch = clamp(distFromOuterEdge / 36.0f, 0.0f, 1.0f);
+            float cornerScale = (0.26f + 0.74f * smoothstep(0.0f, 1.0f, cornerArch)) * outerRoundCap;
+
+            float H = hRaw * cornerScale;
+            if (H <= 0.10f) {
                 return half4(0.0h);
             }
 
-            float2 iblUV = clamp(in.screenUV, float2(0.003f), float2(0.997f));
+            // 2. Aperiodic, organic overlapping snowdrifts (incommensurate frequencies -> ZERO repeating molehills!).
+            float c0 = cumulusProfile(wx * 0.96f, seed);
+            float c1 = cumulusProfile(wx * 1.12f + 41.2f, seed + 13.7f);
+            float fineRim = puff1D(wx * 1.25f, seed + 67.1f);
+            float microFuzz = puff1D(wx * 2.60f, seed + 91.4f);
+
+            float h0 = H * (0.68f + 0.46f * c0 + 0.07f * fineRim + 0.035f * microFuzz);
+
+            // Gentle, sweeping foreground snowdrift fold (`h1` blends seamlessly into flanks with zero hard outline):
+            float sweep1 = 0.52f * sin(wx * 0.023f + seed * 1.9f)
+                         + 0.31f * sin(wx * 0.039f - seed * 1.3f + 1.7f)
+                         + 0.17f * sin(wx * 0.063f + seed * 0.7f + 3.1f);
+            float arch1 = smoothstep(-0.18f, 0.58f, sweep1) * 0.74f;
+            float h1 = H * arch1 * (0.66f + 0.44f * c1 + 0.06f * fineRim);
+
+            float top0 = surfaceBaseY - h0;
+            float top1 = surfaceBaseY - h1;
+            float topOuter = min(top0, top1);
+
+            // Feathery snow tufts draping 0.4..3.2pt over the window's top bezel & hugging around the rounded corner!
+            float cornerWrapBottom = smoothstep(2.5f, R, dCorner) * (1.0f - outerNorm * 0.65f) * 3.2f;
+            float bezelFringe = (0.45f + 2.15f * pow(cumulusProfile(wx * 1.55f + 19.0f, seed + 53.0f), 1.25f) + 0.55f * fineRim)
+                              * smoothstep(0.5f, 3.5f, H) * outerRoundCap;
+            float botY = frontOverhang
+                ? (surfaceBaseY + bezelFringe + cornerWrapBottom - pastOuter * 0.65f)
+                : (winTopY + 3.5f);
+
+            // Soft contact shadow cast onto the window titlebar right beneath the fluffy snow fringe.
+            if (frontOverhang && wy > botY && wy < botY + 3.0f && wx > winMinX + 1.0f && wx < winMaxX - 1.0f && wy > surfaceBaseY) {
+                float sh = (1.0f - smoothstep(botY, botY + 2.8f, wy)) * smoothstep(0.6f, 4.0f, H) * 0.24f;
+                return half4(half3(0.02h, 0.04h, 0.11h) * half(sh), half(sh));
+            }
+
+            if (wy < topOuter - 1.4f || wy > botY + 1.3f) {
+                return half4(0.0h);
+            }
+
+            float topAA = smoothstep(topOuter - 0.65f, topOuter + 1.15f, wy);
+            float botAA = frontOverhang ? (1.0f - smoothstep(botY - 0.95f, botY + 0.95f, wy)) : 1.0f;
+            float alpha = topAA * botAA * smoothstep(0.10f, 0.85f, H);
+            if (alpha <= 0.003f) {
+                return half4(0.0h);
+            }
+
+            // 3. Soft diagonal snowdrift fold (`w1` fades gently on flanks so drifts merge naturally without cut-out borders!).
+            float flankFade = smoothstep(2.8f, 9.5f, h1) * smoothstep(1.5f, 6.5f, top1 - top0);
+            float w1 = smoothstep(top1 - 0.9f, top1 + 2.2f, wy) * flankFade;
+            float ridgeCreaseAO = smoothstep(top1 - 6.5f, top1 - 0.2f, wy) * (1.0f - smoothstep(top1 - 0.4f, top1 + 1.8f, wy)) * flankFade * 0.55f;
+
+            float localTop = mix(top0, top1, w1);
+            float localSpan = max(2.5f, botY - localTop);
+            float dFromRidgeTop = max(0.0f, wy - localTop);
+            float ridgeV = clamp(dFromRidgeTop / localSpan, 0.0f, 1.0f);
+
+            // 4. Tactile 3D fluffy cotton-snow clusters (`snowTuftField` domes + crisp upward normal relief!).
+            // Slight diagonal wind-shear (`wy * 0.22f` in X) gives realistic wind-swept snow layering!
+            float2 tp = float2(wx + wy * 0.22f + w1 * 19.0f, wy * 1.15f - w1 * 4.0f);
+            const float eps = 0.65f;
+            float fC = snowTuftField(tp, seed);
+            float fX = snowTuftField(tp + float2(eps, 0.0f), seed);
+            float fY = snowTuftField(tp + float2(0.0f, eps), seed);
+            // Micro crystalline fluff grain (`1.2pt` scale) so snow looks powdery & frosty, never smooth plastic!
+            float frostGrain = puff2DLayer(tp * 0.95f + float2(13.1f, 5.7f), seed + 71.0f);
+            float gradX = (fX - fC) * (1.0f / eps);
+            float gradY = (fY - fC) * (1.0f / eps);
+
+            float macroNy = mix(-0.92f, 0.76f, pow(ridgeV, 0.85f));
+            float cornerNx = (dLeft > 0.0f ? -1.0f : (dRight > 0.0f ? 1.0f : 0.0f)) * smoothstep(1.5f, R, dCorner) * 0.60f;
+            float3 normal = normalize(float3(-gradX * 2.45f + cornerNx, -gradY * 2.85f + macroNy, 0.62f));
+
+            float2 iblUV = clamp(float2(wx * uniforms.invWidth, max(winTopY - 10.0f, 2.0f) * uniforms.invHeight), float2(0.003f), float2(0.997f));
             half4 wp = wallpaperIBL.sample(samp, iblUV);
-            half peakCh = max(wp.r, max(wp.g, max(wp.b, 0.22h)));
-            half3 wpHue = mix(half3(1.0h), wp.rgb / peakCh, 0.32h);
+            half peakCh = max(wp.r, max(wp.g, max(wp.b, 0.18h)));
+            half3 wpHue = mix(half3(1.0h), wp.rgb / peakCh, 0.58h);
 
-            // Soft 3D pillowy snowdrift shading: luminous sunlit top crown -> cool powder-blue base shadow.
-            half depthT = half(clamp(d / max(h + 1.5f, 2.5f), 0.0f, 1.0f));
-            half3 crownWhite = half3(0.975h, 0.99h, 1.00h) * mix(half3(1.0h), wpHue, smoothstep(0.25h, 0.85h, wp.a) * 0.35h);
-            half3 baseShadow = half3(0.79h, 0.87h, 0.97h);
-            half3 snowRGB = mix(crownWhite, baseShadow, smoothstep(0.15h, 1.0h, depthT));
+            float3 keyLight = normalize(float3(-0.24f + uniforms.lightDirX * 0.25f, -0.86f, 0.45f));
+            float ndotl = clamp(dot(normal, keyLight) * 0.5f + 0.5f, 0.0f, 1.0f);
+
+            // Sunlit upper rim on outer silhouette & overlapping pillows, contrasted against deep blue tuft undersides!
+            float pillowRim = (1.0f - smoothstep(0.0f, 2.8f, dFromRidgeTop)) * (0.58f + 0.42f * fC);
+            float tuftCrevice = clamp((0.64f - fC) * 2.35f, 0.0f, 1.0f);
+            float undersideAO = smoothstep(0.42f, 1.0f, ridgeV) * (0.65f + 0.35f * (1.0f - frostGrain));
+
+            float shade = clamp(
+                ndotl * 0.76f
+                + pillowRim * 0.48f
+                + (fC - 0.5f) * 0.38f
+                + (frostGrain - 0.5f) * 0.14f
+                - ridgeCreaseAO * 0.56f
+                - tuftCrevice * 0.34f
+                - undersideAO * 0.42f,
+                0.0f,
+                1.0f
+            );
+
+            // Rich luminous winter subsurface palette: velvety cobalt-periwinkle crevices -> glacial cyan-blue -> pure sunlit snow!
+            half3 deepCrevice = half3(0.40h, 0.55h, 0.88h) * mix(half3(1.0h), wpHue, 0.38h);
+            half3 midGlacial  = half3(0.71h, 0.83h, 0.98h) * mix(half3(1.0h), wpHue, 0.34h);
+            half3 sunlitSnow  = half3(0.98h, 0.995h, 1.00h) * mix(half3(1.0h), wpHue, 0.24h);
+
+            half sHalf = half(shade);
+            half3 snowRGB = (sHalf < 0.50h)
+                ? mix(deepCrevice, midGlacial, sHalf * 2.0h)
+                : mix(midGlacial, sunlitSnow, (sHalf - 0.50h) * 2.0h);
+
+            float sparkleNoise = snowHash1(floor(wx * 1.8f) + floor(wy * 1.8f) * 57.0f + seed * 100.0f);
+            half microSparkle = (sparkleNoise > 0.935f) ? half((sparkleNoise - 0.935f) * 15.0f * pillowRim) : 0.0h;
 
             half edrPeak = half(clamp(uniforms.edrHeadroom, 1.0f, 1.82f));
-            half crownRim = half(1.0f - smoothstep(0.0f, 1.8f, max(0.0f, d)));
-            half outA = half(min(0.96f, feather * 0.94f));
-            half3 body = min(snowRGB * outA + half3(0.96h, 0.99h, 1.03h) * (crownRim * outA * 0.09h * edrPeak), half3(edrPeak));
-            return half4(body, outA);
+            half outA = half(min(0.99f, alpha));
+            half3 spec = half3(0.98h, 0.995h, 1.04h) * ((half(pillowRim) * 0.12h + microSparkle * 0.26h) * outA * edrPeak);
+            half3 finalRGB = min(snowRGB * outA + spec, half3(edrPeak));
+            return half4(finalRGB, outA);
         }
 
         half4 tex = atlas.sample(samp, in.uv);

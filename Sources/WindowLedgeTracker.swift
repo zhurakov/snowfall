@@ -18,7 +18,8 @@ struct ShedSnowImpulse: Sendable {
 /// rides smoothly on gentle window slides while shedding into powder on shakes/flicks/closes, and blocks cursor bleed inside windows.
 final class WindowLedgeTracker: @unchecked Sendable {
     static let binCount = 128
-    static let maxCrestHeight: Float = 8.4
+    static let maxCrestHeight: Float = 28.0
+    static let windowCornerRadius: Float = 12.5
 
     private struct LedgeState {
         var windowID: UInt32
@@ -245,48 +246,72 @@ final class WindowLedgeTracker: @unchecked Sendable {
             let burialY = r.minY + hideOffset
             guard prevY < burialY, newY >= burialY else { continue }
 
-            let cornerInset: CGFloat = min(20.0, r.width * 0.10)
+            let cornerInset: CGFloat = 2.0
             guard newX >= r.minX + cornerInset, newX <= r.maxX - cornerInset else { continue }
 
             let rel = (newX - r.minX) / r.width
-            let bin = max(3, min(Self.binCount - 4, Int(rel * CGFloat(Self.binCount))))
+            let bin = max(0, min(Self.binCount - 1, Int(rel * CGFloat(Self.binCount))))
             guard state.exposed[bin] else { continue }
 
-            let edgeDist = min(newX - r.minX, r.maxX - newX)
-            let cornerTaper = Float(min(1.0, max(0.0, (edgeDist - 14.0) / 34.0)))
-            let seedPhase = Float(state.seedBase & 0xFF) * 0.05
-            // Natural wind-drifted snowbanks: gentle organic hills & hollows instead of a flat bar.
-            let driftContour = 0.68
-                + 0.20 * sin(Float(bin) * 0.09 + seedPhase)
-                + 0.12 * sin(Float(bin) * 0.21 - seedPhase * 1.3)
-            let localCap = Self.maxCrestHeight * cornerTaper * driftContour
+            // Fit comfortably under top screen edge when maximized (`r.minY == 30`), while allowing lush 24pt drifts on floating windows!
+            let headroomCap = min(Self.maxCrestHeight, max(9.5, Float(r.minY) - 5.5))
+            let seedPhase = Float(state.seedBase & 0xFF) * 0.07
+
+            let localCap = Self.targetDriftEnvelope(
+                bin: bin,
+                windowRect: r,
+                headroomCap: headroomCap,
+                seedPhase: seedPhase
+            )
             guard state.heights[bin] < localCap else { continue }
 
-            guard rng.bool(probability: 0.78) else { return false }
+            guard rng.bool(probability: 0.84) else { return false }
 
-            // Wide smooth Gaussian snowdrift spread (-6...+6 bins) so snow forms soft continuous pillows, never spiky granules.
-            let deposit = min(0.76, max(0.34, Float(flakeSize) * 0.040))
+            // Sculptural snowbank deposition (-8...+8 bins) building plump, natural wind-drifted mounds right out to the rounded corners!
+            let deposit = min(1.55, max(0.68, Float(flakeSize) * 0.082))
             let kernel: [(Int, Float)] = [
-                (-6, 0.06), (-5, 0.14), (-4, 0.27), (-3, 0.46), (-2, 0.68), (-1, 0.89),
+                (-8, 0.05), (-7, 0.11), (-6, 0.20), (-5, 0.33), (-4, 0.49), (-3, 0.67), (-2, 0.83), (-1, 0.95),
                 (0, 1.00),
-                (1, 0.89), (2, 0.68), (3, 0.46), (4, 0.27), (5, 0.14), (6, 0.06)
+                (1, 0.95), (2, 0.83), (3, 0.67), (4, 0.49), (5, 0.33), (6, 0.20), (7, 0.11), (8, 0.05)
             ]
             for (offset, weight) in kernel {
                 let kb = bin + offset
-                guard kb >= 1, kb < Self.binCount - 1, state.exposed[kb] else { continue }
-                let kbX = r.minX + (CGFloat(kb) + 0.5) * (r.width / CGFloat(Self.binCount))
-                let kbEdge = min(kbX - r.minX, r.maxX - kbX)
-                let kbTaper = Float(min(1.0, max(0.0, (kbEdge - 14.0) / 34.0)))
-                let kbContour = 0.68
-                    + 0.20 * sin(Float(kb) * 0.09 + seedPhase)
-                    + 0.12 * sin(Float(kb) * 0.21 - seedPhase * 1.3)
-                let kbCap = Self.maxCrestHeight * kbTaper * kbContour
+                guard kb >= 0, kb < Self.binCount, state.exposed[kb] else { continue }
+                let kbCap = Self.targetDriftEnvelope(
+                    bin: kb,
+                    windowRect: r,
+                    headroomCap: headroomCap,
+                    seedPhase: seedPhase
+                )
                 state.heights[kb] = min(kbCap, state.heights[kb] + deposit * weight)
             }
             ledges[id] = state
             return true
         }
         return false
+    }
+
+    /// Dramatic rolling snowdrift profile: prominent cumulus hero mounds & deep cozy saddles, curving plumply around rounded corners!
+    private static func targetDriftEnvelope(
+        bin: Int,
+        windowRect r: CGRect,
+        headroomCap: Float,
+        seedPhase: Float
+    ) -> Float {
+        let u = (Float(bin) + 0.5) / Float(binCount)
+        let xDist = min(u, 1.0 - u) * Float(r.width)
+        // Smoothly swell from ~24% right at the outer rounded shoulder up to 100% by 36pt inward!
+        let tCorner = min(1.0, max(0.0, xDist / 36.0))
+        let cornerTaper = 0.24 + 0.76 * sqrt(tCorner)
+
+        let bf = Float(bin)
+        let hill1 = 0.5 + 0.5 * sin(bf * 0.095 + seedPhase)
+        let hill2 = 0.5 + 0.5 * sin(bf * 0.215 - seedPhase * 1.4 + 0.9)
+        let hill3 = 0.5 + 0.5 * sin(bf * 0.048 + seedPhase * 0.7 + 2.2)
+        let rawWave = 0.46 * hill1 + 0.32 * hill2 + 0.22 * hill3
+        // Non-linear shaping (`pow(..., 1.35)`) creates lush tall mounds separated by low 4-6pt saddles!
+        let sculpted = 0.16 + 0.92 * pow(rawWave, 1.35)
+        return headroomCap * cornerTaper * sculpted
     }
 
     var totalAccumulatedVolume: Float {
@@ -298,11 +323,12 @@ final class WindowLedgeTracker: @unchecked Sendable {
         return total
     }
 
-    /// Emits seamless edge-shared continuous snowdrift ribbon segments (`tile = 255u` in Metal shader) — zero discrete beads!
+    /// Emits seamless continuous cumulus-textured snowdrift segments (`tile = 255u`), including 3pt outer wrap around rounded corners!
     func fillCrestInstances(
         into dst: UnsafeMutablePointer<SnowInstance>,
         maxCount: Int,
-        clumpIndices: [Int]
+        clumpIndices: [Int],
+        overhangFrontLayer: Bool = false
     ) -> Int {
         guard !orderedIDs.isEmpty, maxCount > 0 else { return 0 }
         var written = 0
@@ -311,38 +337,53 @@ final class WindowLedgeTracker: @unchecked Sendable {
         for id in orderedIDs {
             guard let state = ledges[id] else { continue }
             let r = state.rect
-            let binW = Float(r.width) / Float(n)
-            let minXF = Float(r.minX)
+            let overhangPad: Float = overhangFrontLayer ? 3.5 : 0.0
+            let spanStart = Float(r.minX) - overhangPad
+            let spanWidth = Float(r.width) + overhangPad * 2.0
+            let segW = spanWidth / Float(n)
+            let winMinXF = Float(r.minX)
+            let winMaxXF = Float(r.maxX)
             let topYF = Float(r.minY)
-            let phase = Float(state.seedBase & 0xFFFF) * 0.004
+            let seedByte = UInt32(state.seedBase & 0xFF)
+            let frontFlag: UInt32 = overhangFrontLayer ? 1 : 0
+            let style: UInt32 = 255 | (seedByte << 8) | (frontFlag << 16)
 
-            // Compute C1-smoothed vertex heights across the 129 bin boundaries (`0 ... 128`).
+            // Smoothly filtered heights across `0 ... n` boundaries, preserving corner snow wrap when corners are exposed!
             var vH = [Float](repeating: 0, count: n + 1)
-            for v in 1..<n {
-                guard state.exposed[v - 1] && state.exposed[v] else { continue }
-                let hPrev = v >= 2 && state.exposed[v - 2] ? state.heights[v - 2] : state.heights[v - 1]
-                let hNext = v + 1 < n && state.exposed[v + 1] ? state.heights[v + 1] : state.heights[v]
-                vH[v] = 0.15 * hPrev + 0.35 * state.heights[v - 1] + 0.35 * state.heights[v] + 0.15 * hNext
+            for v in 0...n {
+                let bLeft = max(0, min(n - 1, v - 1))
+                let bRight = max(0, min(n - 1, v))
+                guard state.exposed[bLeft] && state.exposed[bRight] else { continue }
+                let bPrev = max(0, bLeft - 1)
+                let bNext = min(n - 1, bRight + 1)
+                let h0 = state.exposed[bPrev] ? state.heights[bPrev] : state.heights[bLeft]
+                let h1 = state.heights[bLeft]
+                let h2 = state.heights[bRight]
+                let h3 = state.exposed[bNext] ? state.heights[bNext] : state.heights[bRight]
+                var avg = 0.16 * h0 + 0.34 * h1 + 0.34 * h2 + 0.16 * h3
+                if v == 0 || v == n {
+                    avg *= overhangFrontLayer ? 0.55 : 0.0
+                }
+                vH[v] = avg
             }
 
-            let style: UInt32 = 255 | (255 << 8)
             for b in 0..<n {
                 if written >= maxCount { return written }
                 let hL = vH[b]
                 let hR = vH[b + 1]
-                guard hL > 0.08 || hR > 0.08 else { continue }
+                guard hL > 0.10 || hR > 0.10 else { continue }
 
-                let xL = minXF + Float(b) * binW
-                let xR = minXF + Float(b + 1) * binW
+                let xL = spanStart + Float(b) * segW
+                let xR = spanStart + Float(b + 1) * segW
 
                 dst[written] = SnowInstance(
                     x: xL,
                     y: topYF,
                     size: xR,
-                    rotation: 0,
+                    rotation: winMinXF,
                     tiltScale: hL,
                     motionStretch: hR,
-                    velAngle: phase,
+                    velAngle: winMaxXF,
                     packedStyle: style
                 )
                 written += 1

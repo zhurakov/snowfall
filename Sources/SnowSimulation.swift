@@ -519,26 +519,31 @@ final class SnowSimulation: @unchecked Sendable {
         var written = 0
 
         let includeCrests: Bool
+        let frontOverhangCrests: Bool
         let opacityMultiplier: CGFloat
         switch planeFilter {
         case .all(let scale):
             includeCrests = (layerMode != .aboveWindows)
+            frontOverhangCrests = false
             opacityMultiplier = scale
         case .backgroundOnly:
-            includeCrests = true
+            includeCrests = false
+            frontOverhangCrests = false
             opacityMultiplier = 1.0
         case .foregroundOnly(let scale):
-            includeCrests = false
+            includeCrests = (layerMode == .depth3D)
+            frontOverhangCrests = true
             opacityMultiplier = scale
         }
 
-        // 1. Settled snow crests along uncovered window top edges.
+        // 1. Settled snow crests along uncovered window top edges (on front plane in 3D mode for rounded-corner wrap!).
         if includeCrests {
             let crestBudget = min(Self.maxCrestInstances, maxBufferCapacity / 3)
             written += ledges.fillCrestInstances(
                 into: dst,
                 maxCount: crestBudget,
-                clumpIndices: clumpIndices
+                clumpIndices: clumpIndices,
+                overhangFrontLayer: frontOverhangCrests
             )
         }
 
