@@ -198,11 +198,13 @@ final class MetalSnowContext: @unchecked Sendable {
         float4 position [[position]];
         float2 uv;
         float2 screenUV;
+        float crestBaseY;
         half2 localPos;
         half opacity;
         half glint;
         half warmth;
         half bokehFactor;
+        uint isCrest [[flat]];
     };
 
     vertex VertexOut snowVertex(
@@ -211,6 +213,37 @@ final class MetalSnowContext: @unchecked Sendable {
         constant SnowInstance *instances [[buffer(0)]],
         constant SnowUniforms &uniforms [[buffer(1)]]
     ) {
+        SnowInstance inst = instances[iid];
+        uint style = inst.packedStyle;
+        uint tile = style & 0xFFu;
+
+        // Tile 255 = Seamless C1-continuous window-top snowdrift ribbon segment (zero discrete beads/granules).
+        if (tile == 255u) {
+            bool isRight = (vid == 1u || vid == 3u);
+            bool isBottom = (vid >= 2u);
+            float wx = isRight ? inst.size : inst.x;
+            float hEnd = isRight ? inst.motionStretch : inst.tiltScale;
+            float wy = isBottom ? (inst.y + 4.0f) : (inst.y - hEnd - 2.5f);
+
+            VertexOut out;
+            out.position = float4(
+                wx * uniforms.invWidth2 - 1.0f,
+                1.0f - wy * uniforms.invHeight2,
+                0.0f,
+                1.0f
+            );
+            out.uv = float2(wx, wy);
+            out.screenUV = float2(wx * uniforms.invWidth, wy * uniforms.invHeight);
+            out.crestBaseY = inst.y;
+            out.localPos = half2(half(hEnd), half(inst.velAngle));
+            out.opacity = 1.0h;
+            out.glint = 0.0h;
+            out.warmth = 1.0h;
+            out.bokehFactor = 0.0h;
+            out.isCrest = 1u;
+            return out;
+        }
+
         const float2 corners[4] = {
             float2(-0.5f, -0.5f),
             float2( 0.5f, -0.5f),
@@ -218,7 +251,6 @@ final class MetalSnowContext: @unchecked Sendable {
             float2( 0.5f,  0.5f)
         };
 
-        SnowInstance inst = instances[iid];
         float2 c = corners[vid];
 
         // 3D crystal tumble foreshortening followed by in-plane spin.
@@ -245,10 +277,9 @@ final class MetalSnowContext: @unchecked Sendable {
             1.0f
         );
         out.screenUV = float2(world.x * uniforms.invWidth, world.y * uniforms.invHeight);
+        out.crestBaseY = 0.0f;
         out.localPos = half2(rotated);
 
-        uint style = inst.packedStyle;
-        uint tile = style & 0xFFu;
         uint col = tile & 7u;
         uint row = tile >> 3u;
 
@@ -260,6 +291,7 @@ final class MetalSnowContext: @unchecked Sendable {
         out.warmth  = half((style >> 24u) & 0xFFu) * (1.0h / 255.0h);
         // Tiles 56..63 are foreground cinema bokeh discs; larger flakes also refract more wallpaper light.
         out.bokehFactor = (tile >= 56u) ? 1.0h : clamp(half((inst.size - 12.0f) * 0.03f), 0.0h, 0.45h);
+        out.isCrest = 0u;
         return out;
     }
 
@@ -270,6 +302,43 @@ final class MetalSnowContext: @unchecked Sendable {
         texture2d<half, access::sample> wallpaperIBL [[texture(1)]],
         sampler samp [[sampler(0)]]
     ) {
+        if (in.isCrest != 0u) {
+            float wx = in.uv.x;
+            float wy = in.uv.y;
+            float hBase = float(in.localPos.x);
+            float phase = float(in.localPos.y);
+            float amp = clamp(hBase * 0.28f, 0.0f, 1.0f);
+            float softWave = (0.34f * sin(wx * 0.048f + phase) + 0.16f * sin(wx * 0.135f - phase * 1.4f)) * amp;
+            float h = max(0.0f, hBase + softWave);
+            if (h <= 0.05f) {
+                return half4(0.0h);
+            }
+
+            float topY = in.crestBaseY - h;
+            float d = wy - topY;
+            float feather = smoothstep(-0.35f, 1.45f, d) * smoothstep(0.05f, 0.85f, h);
+            if (feather <= 0.002f) {
+                return half4(0.0h);
+            }
+
+            float2 iblUV = clamp(in.screenUV, float2(0.003f), float2(0.997f));
+            half4 wp = wallpaperIBL.sample(samp, iblUV);
+            half peakCh = max(wp.r, max(wp.g, max(wp.b, 0.22h)));
+            half3 wpHue = mix(half3(1.0h), wp.rgb / peakCh, 0.32h);
+
+            // Soft 3D pillowy snowdrift shading: luminous sunlit top crown -> cool powder-blue base shadow.
+            half depthT = half(clamp(d / max(h + 1.5f, 2.5f), 0.0f, 1.0f));
+            half3 crownWhite = half3(0.975h, 0.99h, 1.00h) * mix(half3(1.0h), wpHue, smoothstep(0.25h, 0.85h, wp.a) * 0.35h);
+            half3 baseShadow = half3(0.79h, 0.87h, 0.97h);
+            half3 snowRGB = mix(crownWhite, baseShadow, smoothstep(0.15h, 1.0h, depthT));
+
+            half edrPeak = half(clamp(uniforms.edrHeadroom, 1.0f, 1.82f));
+            half crownRim = half(1.0f - smoothstep(0.0f, 1.8f, max(0.0f, d)));
+            half outA = half(min(0.96f, feather * 0.94f));
+            half3 body = min(snowRGB * outA + half3(0.96h, 0.99h, 1.03h) * (crownRim * outA * 0.09h * edrPeak), half3(edrPeak));
+            return half4(body, outA);
+        }
+
         half4 tex = atlas.sample(samp, in.uv);
         if (tex.a <= 0.0015h) {
             return half4(0.0h);

@@ -252,24 +252,34 @@ final class WindowLedgeTracker: @unchecked Sendable {
             guard state.exposed[bin] else { continue }
 
             let edgeDist = min(newX - r.minX, r.maxX - newX)
-            let cornerTaper = Float(min(1.0, max(0.0, (edgeDist - 12.0) / 28.0)))
-            let wave = 0.86 + 0.14 * sin(Float(bin) * 0.21 + Float(state.seedBase & 0xFF) * 0.05)
-            let localCap = Self.maxCrestHeight * cornerTaper * wave
+            let cornerTaper = Float(min(1.0, max(0.0, (edgeDist - 14.0) / 34.0)))
+            let seedPhase = Float(state.seedBase & 0xFF) * 0.05
+            // Natural wind-drifted snowbanks: gentle organic hills & hollows instead of a flat bar.
+            let driftContour = 0.68
+                + 0.20 * sin(Float(bin) * 0.09 + seedPhase)
+                + 0.12 * sin(Float(bin) * 0.21 - seedPhase * 1.3)
+            let localCap = Self.maxCrestHeight * cornerTaper * driftContour
             guard state.heights[bin] < localCap else { continue }
 
             guard rng.bool(probability: 0.78) else { return false }
 
-            let deposit = min(0.92, max(0.40, Float(flakeSize) * 0.048))
+            // Wide smooth Gaussian snowdrift spread (-6...+6 bins) so snow forms soft continuous pillows, never spiky granules.
+            let deposit = min(0.76, max(0.34, Float(flakeSize) * 0.040))
             let kernel: [(Int, Float)] = [
-                (-3, 0.14), (-2, 0.38), (-1, 0.74), (0, 1.0), (1, 0.74), (2, 0.38), (3, 0.14)
+                (-6, 0.06), (-5, 0.14), (-4, 0.27), (-3, 0.46), (-2, 0.68), (-1, 0.89),
+                (0, 1.00),
+                (1, 0.89), (2, 0.68), (3, 0.46), (4, 0.27), (5, 0.14), (6, 0.06)
             ]
             for (offset, weight) in kernel {
                 let kb = bin + offset
                 guard kb >= 1, kb < Self.binCount - 1, state.exposed[kb] else { continue }
                 let kbX = r.minX + (CGFloat(kb) + 0.5) * (r.width / CGFloat(Self.binCount))
                 let kbEdge = min(kbX - r.minX, r.maxX - kbX)
-                let kbTaper = Float(min(1.0, max(0.0, (kbEdge - 12.0) / 28.0)))
-                let kbCap = Self.maxCrestHeight * kbTaper
+                let kbTaper = Float(min(1.0, max(0.0, (kbEdge - 14.0) / 34.0)))
+                let kbContour = 0.68
+                    + 0.20 * sin(Float(kb) * 0.09 + seedPhase)
+                    + 0.12 * sin(Float(kb) * 0.21 - seedPhase * 1.3)
+                let kbCap = Self.maxCrestHeight * kbTaper * kbContour
                 state.heights[kb] = min(kbCap, state.heights[kb] + deposit * weight)
             }
             ledges[id] = state
@@ -287,56 +297,51 @@ final class WindowLedgeTracker: @unchecked Sendable {
         return total
     }
 
-    /// Emits width-adaptive (~6pt step) overlapping velvety snow tufts along uncovered window top rims.
+    /// Emits seamless edge-shared continuous snowdrift ribbon segments (`tile = 255u` in Metal shader) — zero discrete beads!
     func fillCrestInstances(
         into dst: UnsafeMutablePointer<SnowInstance>,
         maxCount: Int,
         clumpIndices: [Int]
     ) -> Int {
-        guard !orderedIDs.isEmpty, maxCount > 0, !clumpIndices.isEmpty else { return 0 }
+        guard !orderedIDs.isEmpty, maxCount > 0 else { return 0 }
         var written = 0
+        let n = Self.binCount
 
         for id in orderedIDs {
             guard let state = ledges[id] else { continue }
             let r = state.rect
-            let sampleCount = max(20, min(220, Int((r.width / 6.0).rounded())))
-            let stepX = r.width / CGFloat(sampleCount)
-            let puffSize: Float = 15.5
+            let binW = Float(r.width) / Float(n)
+            let minXF = Float(r.minX)
+            let topYF = Float(r.minY)
+            let phase = Float(state.seedBase & 0xFFFF) * 0.004
 
-            for s in 1..<(sampleCount - 1) {
+            // Compute C1-smoothed vertex heights across the 129 bin boundaries (`0 ... 128`).
+            var vH = [Float](repeating: 0, count: n + 1)
+            for v in 1..<n {
+                guard state.exposed[v - 1] && state.exposed[v] else { continue }
+                let hPrev = v >= 2 && state.exposed[v - 2] ? state.heights[v - 2] : state.heights[v - 1]
+                let hNext = v + 1 < n && state.exposed[v + 1] ? state.heights[v + 1] : state.heights[v]
+                vH[v] = 0.15 * hPrev + 0.35 * state.heights[v - 1] + 0.35 * state.heights[v] + 0.15 * hNext
+            }
+
+            let style: UInt32 = 255 | (255 << 8)
+            for b in 0..<n {
                 if written >= maxCount { return written }
-                let u = (Float(s) + 0.5) / Float(sampleCount)
-                let binPos = u * Float(Self.binCount - 1)
-                let b0 = min(Self.binCount - 2, max(0, Int(binPos)))
-                let frac = binPos - Float(b0)
-                guard state.exposed[b0] && state.exposed[b0 + 1] else { continue }
+                let hL = vH[b]
+                let hR = vH[b + 1]
+                guard hL > 0.08 || hR > 0.08 else { continue }
 
-                let h = state.heights[b0] + (state.heights[b0 + 1] - state.heights[b0]) * frac
-                guard h > 0.25 else { continue }
-
-                // Deterministic hash per sample so tufts never shimmer frame-to-frame.
-                let hash = Int((state.seedBase &+ UInt32(s) &* 2654435761) >> 16)
-                let texIdx = clumpIndices[hash % clumpIndices.count]
-                let x = Float(r.minX + (CGFloat(s) + 0.5) * stepX)
-                let y = Float(r.minY) + puffSize * 0.19 - h * 0.92
-
-                let alphaNorm = min(0.92, 0.42 + (h / Self.maxCrestHeight) * 0.50)
-                let op = UInt32(max(0, min(255, Int((alphaNorm * 255.0).rounded()))))
-                let gl: UInt32 = (hash & 15 == 0 && h > 2.6) ? 44 : 0
-                let wm: UInt32 = 246
-                let style = UInt32(texIdx & 0xFF) | (op << 8) | (gl << 16) | (wm << 24)
-
-                // Keep rotation within +-0.08 rad so top crown illumination always faces skyward!
-                let subtleTilt = Float((hash & 31) - 16) * 0.005
+                let xL = minXF + Float(b) * binW
+                let xR = minXF + Float(b + 1) * binW
 
                 dst[written] = SnowInstance(
-                    x: x,
-                    y: y,
-                    size: puffSize,
-                    rotation: subtleTilt,
-                    tiltScale: 0.78,
-                    motionStretch: 1.56,
-                    velAngle: 0.0,
+                    x: xL,
+                    y: topYF,
+                    size: xR,
+                    rotation: 0,
+                    tiltScale: hL,
+                    motionStretch: hR,
+                    velAngle: phase,
                     packedStyle: style
                 )
                 written += 1
