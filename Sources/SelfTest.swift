@@ -474,6 +474,28 @@ enum SelfTest {
             )
         )
 
+        // Verify `Above Windows` clears solid window obstacles so cursor wakes swirl right over open windows!
+        depthSim.updateDesktopWindows(
+            [DesktopWindowInfo(windowID: 77, rect: CGRect(x: 14, y: 47, width: 818, height: 994))],
+            dt: 1.0 / 60.0
+        )
+        depthSim.layerMode = .behindWindows
+        depthSim.injectCursorMotion(x: 400, y: 400, vx: 520, vy: -180)
+        let behindWinWake = depthSim.fluid.sample(x: 400, y: 400)
+
+        depthSim.layerMode = .aboveWindows
+        depthSim.injectCursorMotion(x: 400, y: 400, vx: 520, vy: -180)
+        let aboveWinWake = depthSim.fluid.sample(x: 400, y: 400)
+        check(
+            "above-windows-cursor-wake-over-window",
+            hypot(behindWinWake.dx, behindWinWake.dy) == 0 && hypot(aboveWinWake.dx, aboveWinWake.dy) > 60.0,
+            String(
+                format: "behindWindows interior wake=%.1f pt/s vs aboveWindows interior wake=%.1f pt/s",
+                hypot(behindWinWake.dx, behindWinWake.dy),
+                hypot(aboveWinWake.dx, aboveWinWake.dy)
+            )
+        )
+
         let passed = failures.isEmpty
         lines.append("")
         lines.append(passed ? "SELF-TEST PASSED" : "SELF-TEST FAILED: \(failures.joined(separator: ", "))")

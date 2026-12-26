@@ -18,7 +18,7 @@ struct ShedSnowImpulse: Sendable {
 /// rides smoothly on gentle window slides while shedding into powder on shakes/flicks/closes, and blocks cursor bleed inside windows.
 final class WindowLedgeTracker: @unchecked Sendable {
     static let binCount = 128
-    static let maxCrestHeight: Float = 6.6
+    static let maxCrestHeight: Float = 8.4
 
     private struct LedgeState {
         var windowID: UInt32
@@ -58,7 +58,8 @@ final class WindowLedgeTracker: @unchecked Sendable {
         _ windows: [DesktopWindowInfo],
         viewportSize: CGSize,
         dt: CGFloat,
-        fluid: FluidField
+        fluid: FluidField,
+        applyFluidObstacles: Bool = true
     ) -> [ShedSnowImpulse] {
         let safeDt = max(dt, 1.0 / 120.0)
         var shed: [ShedSnowImpulse] = []
@@ -69,13 +70,14 @@ final class WindowLedgeTracker: @unchecked Sendable {
         orderedIDs = []
         orderedIDs.reserveCapacity(windows.count)
 
-        fluid.setObstacles(windowRects: orderedWindowRects)
+        fluid.setObstacles(windowRects: applyFluidObstacles ? orderedWindowRects : [])
 
         for (zIndex, info) in windows.enumerated() {
             let r = info.rect
-            let eligibleTop = r.width >= 140
+            let eligibleTop = applyFluidObstacles
+                && r.width >= 140
                 && r.height >= 72
-                && r.minY >= 36
+                && r.minY >= 32
                 && r.minY <= viewportSize.height - 36
             let frontBlockers = Array(orderedWindowRects.prefix(zIndex))
 
@@ -255,9 +257,9 @@ final class WindowLedgeTracker: @unchecked Sendable {
             let localCap = Self.maxCrestHeight * cornerTaper * wave
             guard state.heights[bin] < localCap else { continue }
 
-            guard rng.bool(probability: 0.46) else { return false }
+            guard rng.bool(probability: 0.78) else { return false }
 
-            let deposit = min(0.52, max(0.22, Float(flakeSize) * 0.026))
+            let deposit = min(0.92, max(0.40, Float(flakeSize) * 0.048))
             let kernel: [(Int, Float)] = [
                 (-3, 0.14), (-2, 0.38), (-1, 0.74), (0, 1.0), (1, 0.74), (2, 0.38), (3, 0.14)
             ]
@@ -299,7 +301,7 @@ final class WindowLedgeTracker: @unchecked Sendable {
             let r = state.rect
             let sampleCount = max(20, min(220, Int((r.width / 6.0).rounded())))
             let stepX = r.width / CGFloat(sampleCount)
-            let puffSize: Float = 14.5
+            let puffSize: Float = 15.5
 
             for s in 1..<(sampleCount - 1) {
                 if written >= maxCount { return written }
@@ -316,7 +318,7 @@ final class WindowLedgeTracker: @unchecked Sendable {
                 let hash = Int((state.seedBase &+ UInt32(s) &* 2654435761) >> 16)
                 let texIdx = clumpIndices[hash % clumpIndices.count]
                 let x = Float(r.minX + (CGFloat(s) + 0.5) * stepX)
-                let y = Float(r.minY) + puffSize * 0.35 - h * 0.86
+                let y = Float(r.minY) + puffSize * 0.19 - h * 0.92
 
                 let alphaNorm = min(0.92, 0.42 + (h / Self.maxCrestHeight) * 0.50)
                 let op = UInt32(max(0, min(255, Int((alphaNorm * 255.0).rounded()))))

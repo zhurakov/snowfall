@@ -173,7 +173,15 @@ final class SnowSimulation: @unchecked Sendable {
     let width: CGFloat
     let height: CGFloat
     var worldOrigin: CGPoint
-    var layerMode: SnowLayerMode = .depth3D
+    var layerMode: SnowLayerMode = .depth3D {
+        didSet {
+            if layerMode == .aboveWindows {
+                fluid.setObstacles(windowRects: [])
+            } else {
+                fluid.setObstacles(windowRects: ledges.orderedWindowRects)
+            }
+        }
+    }
     var lightDirection = CGPoint(x: -0.55, y: -0.83) {
         didSet {
             lightAngle = atan2(lightDirection.y, lightDirection.x)
@@ -282,20 +290,21 @@ final class SnowSimulation: @unchecked Sendable {
         let speed = hypot(vx, vy)
         guard speed > 115.0 else { return }
 
+        if layerMode == .aboveWindows {
+            let ramp = Float(min(1.0, (speed - 115.0) / 460.0))
+            fluid.splatJet(x: x, y: y, vx: vx * 0.54, vy: vy * 0.54, radius: 50.0, strength: ramp * 0.94)
+            return
+        }
+
         let overDesktop = ledges.isCursorOverExposedDesktop(x: x, y: y)
         if overDesktop {
             let ramp = Float(min(1.0, (speed - 115.0) / 460.0))
             fluid.splatJet(x: x, y: y, vx: vx * 0.54, vy: vy * 0.54, radius: 50.0, strength: ramp * 0.94)
 
-            if layerMode != .aboveWindows {
-                let brushed = ledges.brushCursor(x: x, y: y, vx: vx, vy: vy)
-                if !brushed.isEmpty {
-                    spawnShedParticles(brushed)
-                }
+            let brushed = ledges.brushCursor(x: x, y: y, vx: vx, vy: vy)
+            if !brushed.isEmpty {
+                spawnShedParticles(brushed)
             }
-        } else if layerMode == .aboveWindows {
-            let ramp = Float(min(1.0, (speed - 115.0) / 460.0))
-            fluid.splatJet(x: x, y: y, vx: vx * 0.46, vy: vy * 0.46, radius: 46.0, strength: ramp * 0.68)
         }
     }
 
@@ -305,7 +314,8 @@ final class SnowSimulation: @unchecked Sendable {
             windows,
             viewportSize: CGSize(width: width, height: height),
             dt: dt,
-            fluid: fluid
+            fluid: fluid,
+            applyFluidObstacles: layerMode != .aboveWindows
         )
         if !shed.isEmpty {
             spawnShedParticles(shed)
