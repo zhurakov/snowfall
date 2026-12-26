@@ -74,10 +74,11 @@ final class WindowLedgeTracker: @unchecked Sendable {
 
         for (zIndex, info) in windows.enumerated() {
             let r = info.rect
+            // Allow maximized windows flush with macOS Menu Bar (`r.minY == 24...38 pt`) as well as floating windows!
             let eligibleTop = applyFluidObstacles
                 && r.width >= 140
                 && r.height >= 72
-                && r.minY >= 32
+                && r.minY >= 18
                 && r.minY <= viewportSize.height - 36
             let frontBlockers = Array(orderedWindowRects.prefix(zIndex))
 
@@ -366,11 +367,12 @@ final class WindowLedgeTracker: @unchecked Sendable {
         let probeY = r.minY - 5.0
         for b in 0..<Self.binCount {
             let px = r.minX + (CGFloat(b) + 0.5) * binW
-            let pt = CGPoint(x: px, y: probeY)
             var blocked = false
-            for blocker in frontBlockers where blocker.contains(pt) {
-                blocked = true
-                break
+            for blocker in frontBlockers {
+                if px >= blocker.minX, px <= blocker.maxX, probeY >= blocker.minY - 7.0, probeY <= blocker.maxY {
+                    blocked = true
+                    break
+                }
             }
             state.exposed[b] = !blocked
         }

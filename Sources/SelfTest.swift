@@ -496,6 +496,21 @@ enum SelfTest {
             )
         )
 
+        // Verify maximized window flush against 30pt Menu Bar (`minY == 30.0`) accumulates snow crest!
+        let maxWinSim = SnowSimulation(width: 1637, height: 1024, textures: textures, seed: 0x30CAFE)
+        maxWinSim.updateDesktopWindows(
+            [DesktopWindowInfo(windowID: 99, rect: CGRect(x: 0, y: 30, width: 1637, height: 994))],
+            dt: 1.0 / 60.0
+        )
+        for _ in 0..<300 {
+            maxWinSim.step(dt: 1.0 / 30.0)
+        }
+        check(
+            "maximized-menubar-window-collects-snow",
+            maxWinSim.ledges.totalAccumulatedVolume > 40.0,
+            String(format: "y=30pt maximized window crest volume=%.1f", maxWinSim.ledges.totalAccumulatedVolume)
+        )
+
         let passed = failures.isEmpty
         lines.append("")
         lines.append(passed ? "SELF-TEST PASSED" : "SELF-TEST FAILED: \(failures.joined(separator: ", "))")
