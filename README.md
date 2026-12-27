@@ -8,13 +8,18 @@
 <p align="center"><a href="https://github.com/zhurakov/snowfall/releases/latest/download/Snowfall.dmg"><strong>Download for macOS</strong></a></p>
 <p align="center">macOS 14 or later · Apple silicon and Intel</p>
 
+<p align="center">
+  <a href="https://github.com/zhurakov/snowfall/releases/download/v1.2.0/Snowfall-demo.mp4"><img src="docs/demo.jpg" width="800" alt="Snowfall demonstration: snow accumulated on a window"></a><br>
+  <a href="https://github.com/zhurakov/snowfall/releases/download/v1.2.0/Snowfall-demo.mp4">Watch the 32-second demo</a>
+</p>
+
 Snowfall brings a little winter to your desktop without replacing your wallpaper. Built with Swift, AppKit, and Metal, it lives in the menu bar and stays out of your way.
 
 ## Features
 
 - Layered, click-through snowfall behind and in front of windows, across connected displays.
-- Natural wind, drifting ice crystals, and snow that responds to your cursor.
-- Snow accumulation along exposed window tops, with powder shed as windows move.
+- Natural wind, drifting ice crystals, and cursor-generated air currents in all three modes.
+- Snow accumulation along exposed window tops; brush the edge or move a window to shed the powder.
 - Wallpaper-aware lighting, EDR highlights on supported displays, and adaptive rendering to reduce power use.
 
 ## Installation
@@ -57,3 +62,7 @@ The build script creates a universal app, DMG, and ZIP in `build/` and runs the 
 ```sh
 build/Snowfall.app/Contents/MacOS/Snowfall --self-test
 ```
+
+## License
+
+[MIT](LICENSE).
