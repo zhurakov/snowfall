@@ -1,179 +1,59 @@
 <p align="center">
-  <img src="docs/app-icon.png" width="136" height="136" alt="Snowfall App Icon" />
+  <img src="docs/app-icon.png" width="112" height="112" alt="Snowfall app icon">
 </p>
 
 <h1 align="center">Snowfall</h1>
 
-<p align="center">
-  <strong>Живой кинематографический снегопад на обоях macOS — с физикой воздуха Навье–Стокса, оптическим преломлением обоев и настоящими HDR/EDR микро-бликами кристаллов льда.</strong>
-</p>
+<p align="center">Realistic, interactive snowfall for your Mac desktop.</p>
+<p align="center"><a href="https://github.com/zhurakov/snowfall/releases/latest/download/Snowfall.dmg"><strong>Download for macOS</strong></a></p>
+<p align="center">macOS 14 or later · Apple silicon and Intel</p>
 
-<p align="center">
-  <code>macOS 14 Sonoma → macOS 27+</code> · <code>Universal Binary (Apple Silicon + Intel)</code> · <code>Metal + EDR</code> · <code>0 зависимостей</code> · <code>0 слежки и системных разрешений</code>
-</p>
+Snowfall brings a little winter to your desktop without replacing your wallpaper. Built with Swift, AppKit, and Metal, it lives in the menu bar and stays out of your way.
 
-<p align="center">
-  <a href="https://github.com/zhurakov/snowfall/releases/latest/download/Snowfall.dmg"><strong>⬇ Скачать Snowfall.dmg (macOS 14+, Apple Silicon & Intel)</strong></a>
-</p>
+## Features
 
-<p align="center">
-  <a href="#установка-без-терминала-для-обычного-пользователя">Установка в 3 клика</a> •
-  <a href="#как-получить-100-визуальный-максимум">Визуальный максимум</a> •
-  <a href="#что-именно-должно-работать-и-как-это-проверить">Что должно работать</a> •
-  <a href="#что-может-не-работать-как-это-заметить-и-почему">Краевые случаи</a> •
-  <a href="#как-это-устроено-внутри">Архитектура</a> •
-  <a href="#english-quick-guide">English</a>
-</p>
+- Layered, click-through snowfall behind and in front of windows, across connected displays.
+- Natural wind, drifting ice crystals, and snow that responds to your cursor.
+- Snow accumulation along exposed window tops, with powder shed as windows move.
+- Wallpaper-aware lighting, EDR highlights on supported displays, and adaptive rendering to reduce power use.
 
----
+## Installation
 
-**Snowfall** — нативное macOS-приложение на чистом `Swift` + `AppKit` + `Metal`, которое рисует объёмный многослойный зимний снегопад в настоящем **3D-пространстве вокруг ваших окон**: основная метель идёт позади окон прямо поверх обоев (включая полоску строки меню и область вокруг Dock), редкие чёткие кристаллы переднего плана пролетают ближе к вам (сквозь них проходят любые клики), а на верхних гранях открытых окон с обтеканием скруглённых углов macOS постепенно намётываются пушистые 3D-сугробы.
+1. Download [Snowfall.dmg](https://github.com/zhurakov/snowfall/releases/latest/download/Snowfall.dmg) and open it.
+2. Drag Snowfall to Applications, or launch it from the disk image and select **Install**.
+3. Open Snowfall from Applications. If macOS blocks the first launch because the app is not notarized, verify that you downloaded it from this repository, then use **System Settings → Privacy & Security → Open Anyway**.
 
-У программы нет громоздких окон настроек, док-иконки, сетевых запросов или фоновой телеметрии — только минималистичная снежинка в строке меню с выбором режима глубины (**3D Depth (Behind & In Front)** / **Behind Windows** / **Above Windows**), **Pause / Resume** и **Quit**. При запуске вне папки `/Applications` открывается живая интерактивная карточка установки в один клик (**Install**).
+A universal ZIP is also available on the [Releases](https://github.com/zhurakov/snowfall/releases) page.
 
----
+## Usage
 
-## Установка без Терминала (для обычного пользователя)
+Select the snowflake in the menu bar to choose a depth mode:
 
-Никакой Терминал или инструменты разработчика не нужны — как с любой обычной программой для Mac:
+| Mode | Effect |
+| --- | --- |
+| 3D Depth (Behind & In Front) | Snow behind windows, with foreground flakes and window snowbanks. |
+| Behind Windows | Snow over the wallpaper, behind your apps. |
+| Above Windows | Snow in front of your apps, without intercepting clicks. |
 
-1. **Скачайте готовый образ:** нажмите **[Скачать Snowfall.dmg](https://github.com/zhurakov/snowfall/releases/latest/download/Snowfall.dmg)** (или выберите `Snowfall.dmg` / `Snowfall-macOS-universal.zip` на вкладке [**Releases**](https://github.com/zhurakov/snowfall/releases)).
-2. **Установите в 1 клик или перетащите в «Программы»:** откройте скачанный `Snowfall.dmg` — можно перетянуть иконку **Snowfall** в папку **Applications**, либо просто запустить **Snowfall** прямо из образа и нажать кнопку **Install** на живой снежной карточке установщика.
-3. **Разрешите первый запуск в настройках macOS (нужно только 1 раз):**
-   Поскольку программа бесплатная и не подписана платным сертификатом Apple Developer ID (`$99/год`), при первом двойном клике по **Snowfall** в «Программах» macOS покажет окно *«Приложение "Snowfall" не открыто, так как Apple не может проверить его…»*:
-   - Нажмите **«Готово»** (*Done*).
-   - Откройте **Системные настройки → Конфиденциальность и безопасность** (*System Settings → Privacy & Security*).
-   - Прокрутите окно в самый низ до строчки *«Приложение "Snowfall" было заблокировано»* и нажмите кнопку **«Открыть в любом случае»** (*Open Anyway*) → подтвердите отпечатком Touch ID или паролем Mac.
+Use **Pause**, **Resume**, or **Quit** from the same menu.
 
-**Всё!** В правом верхнем углу экрана (в строке меню возле часов) появится маленькая снежинка, а на обоях пойдёт снег. Со второго раза приложение открывается обычным кликом без единого вопроса.
+## Privacy
 
-<details>
-<summary><strong>Для разработчиков: сборка из исходников или быстрый запуск через Терминал</strong></summary>
+Snowfall runs locally with no third-party dependencies, network requests, analytics, Screen Recording, or Accessibility permissions. It reads the current wallpaper for lighting when accessible; if macOS denies access, it uses neutral lighting instead.
 
-Если не хочется заходить в «Системные настройки» после скачивания, карантин снимается одной командой:
-```sh
-xattr -cr /Applications/Snowfall.app && open /Applications/Snowfall.app
-```
+## Build from source
 
-Либо соберите универсальный бинарник (`arm64` + `x86_64`) и `.dmg` локально из исходников (нужны только **Xcode Command Line Tools** — при локальной сборке карантина Gatekeeper нет вообще):
+Requires macOS 14 or later and the Xcode Command Line Tools.
+
 ```sh
 git clone https://github.com/zhurakov/snowfall.git
 cd snowfall
 ./build.sh
 open build/Snowfall.app
 ```
-</details>
 
----
-
-## Как получить 100% визуальный максимум
-
-Чтобы увидеть картинку ровно в том максимальном качестве, под которое проектировался движок:
-
-1. **Экран с поддержкой EDR / HDR (Liquid Retina / XDR / HDR-монитор):**
-   На встроенных дисплеях MacBook Pro (Liquid Retina XDR), современных MacBook Air / MacBook Neo (Liquid Retina с запасом EDR до `2.0x`), Studio Display / Pro Display XDR и внешних HDR-мониторах грани ледяных кристаллов дают **настоящие физические вспышки ярче стандартного белого цвета (`до 1.75x–1.82x` SDR)**.
-   - Убедитесь, что **выключен «Режим энергосбережения»** (*Системные настройки → Аккумулятор → Режим энергосбережения*), иначе Snowfall бережёт батарею и специально переводит рендерер в 30 fps SDR.
-   - Не выкручивайте яркость экрана на самый максимум (100%): на 50–85% яркости у матрицы остаётся максимальный физический запас нит (*EDR headroom*) для «алмазных» прострелов на кристаллах.
-2. **Атмосферные обои с источниками света (и хранение в `~/Pictures`):**
-   Сильнее всего оптическое преломление (`Wallpaper IBL`) и контровое свечение каймы (`Rim Scatter`) раскрываются на вечерних, зимних или контрастных обоях, где есть **тёплые огни окон, уличные фонари, гирлянды, закат или луна** на фоне более тёмного неба.
-   - Если положить свою картинку обоев в папку `~/Pictures` (например, `~/Pictures/Wallpapers/`) или выбрать встроенные фото-обои macOS, программа прочитает их **вообще без единого системного запроса разрешений**.
-3. **Дайте сугробам намётываться на гранях окон:**
-   Сугробы собираются даже на окнах, развёрнутых вплотную под строку меню macOS, но если чуть приопустить окно на `30–50 pt` вниз, у пушистой шапки будет полный запас высоты до `28 pt` над заголовком и особенно выразительный нависающий снежный угол.
-
----
-
-## Что именно должно работать и как это проверить
-
-Ниже полный список всех живых систем. Каждую можно проверить глазами буквально за полминуты:
-
-<p align="center">
-  <img src="docs/atlas-preview.png" width="620" alt="64 procedurally generated snow morphologies in 1024x1024 mipmapped atlas" />
-</p>
-
-| Система | Что должно происходить на экране | Как заметить и проверить |
-| :--- | :--- | :--- |
-| **1. 3D-глубина и 6 планов снежинок** | В режиме **3D Depth (Behind & In Front)** основная масса снежинок (`mist`, `far`, `mid`, `near`) летит за окнами поверх обоев, а резкие кристаллы переднего плана (`foreground`) пролетают перед окнами без блокировки кликов. В меню-баре можно в один клик переключиться в **Behind Windows** или **Above Windows**. | Откройте окно поверх обоев: вы увидите снег одновременно и за окном (в том числе в полупрозрачной строке меню и возле Dock), и редкие чёткие снежинки ближе к экрану — настоящий эффект многослойного 3D-пространства. |
-| **2. Подсветка и рефракция от обоев (`Wallpaper IBL` + `Rim Scatter`)** | Снежинки чувствуют свет и цвет картинки за ними. Над тёплыми фонарями/окнами полупрозрачная бахрома снежинок окрашивается тёплым золотом (при этом плотное ядро снежинки остаётся чисто-белым!). На белых участках обоев на теневой стороне снежинки появляется ледяной голубоватый рефлекс, чтобы белый снег не сливался с белым фоном. | Поставьте обои с яркими тёплыми огнями на тёмном фоне: в зоне огней края хлопьев станут тёпло-янтарными, а в тёмном углу неба — холодно-серебристыми. Смените обои — в течение ~5 секунд (или сразу при переключении Space) свет перестроится сам. |
-| **3. HDR / EDR микро-блики льда** | Кристаллические формы (`dendrite`, `plate`, `aggregate`) в редкий момент совпадения угла 3D-кувырка с направлением главного источника света на обоях дают короткую (~0.18 с) яркую вспышку в центре кристалла выше обычного SDR-белого. | На экране MacBook (без режима энергосбережения) присмотритесь к крутящимся резким снежинкам среднего/ближнего плана: отдельные грани будут на долю секунды вспыхивать живой ледяной искрой, как настоящий снег на солнце или под фонарём. |
-| **4. 2D воздух Навье–Стокса и шлейф мыши** | Спокойное чтение и мелкие движения курсора почти не трогают воздух. Быстрый взмах мыши рождает пару закручивающихся вихрей, которые плавно живут ~3–5 секунд: снежинки затягивает в спираль и подбрасывает вверх. | Резко проведите курсором по падающему снегу — за указателем закрутится снежный вихрь (в режимах `3D Depth` и `Behind Windows` воздух обтекает окна снаружи, а в режиме `Above Windows` реагирует на курсор по всему экрану). |
-| **5. Пушистые 3D-сугробы на окнах с обтеканием углов** | Вдоль открытой верхней грани неподвижного окна (даже развёрнутого вплотную под строку меню macOS) постепенно намётывается фактурный многослойный 3D-сугроб высотой до `~28 pt`, мягко обнимающий скруглённые углы окна (`R = 12.5 pt`) с холодными голубыми ложбинками, освещёнными гребнями и микро-искрами инея. | Оставьте окно неподвижным на 20–60 секунд: сверху вырастет объёмная пушистая снежная шапка с нависающей кромкой. **Потяните окно медленно** — сугроб поедет вместе с окном, слегка осыпаясь. **Резко встряхните окно, сверните его или проведите курсором вдоль кромки** — снег сорвётся облачком метели и закружится в воздухе. |
-| **6. Умная авто-пауза и сброс памяти** | Когда окна перекрывают почти все обои, рендеринг и таймер `CADisplayLink` полностью выключаются (`0.0–0.2%` CPU), а тяжёлые видеобуферы освобождаются. Как только вы отодвигаете окно — снег мягко проявляется за `0.24 с` без «застывшего старого кадра». | Разверните любое окно на весь экран, подождите 2 секунды и проверьте «Мониторинг системы» (*Activity Monitor*): `Snowfall` упадёт до `0.0–0.2%` CPU и сожмётся в памяти примерно вдвое. Сдвиньте окно в сторону — живой снег мгновенно вернётся. |
-
----
-
-## Что может не работать, как это заметить и почему
-
-Честный разбор всех ситуаций, в которых поведение на конкретном Mac может отличаться, как это распознать и как исправить:
-
-### 1. Снега вообще не видно после запуска
-- **Как заметить:** В строке меню справа вверху есть иконка снежинки, но на экране ничего не падает.
-- **Почему и что проверить:**
-  1. **Все обои закрыты окнами:** Если у вас открыто полноэкранное приложение или два окна стоят вплотную друг к другу на всю площадь экрана (видимых обоев `< 0.5%`), Snowfall намеренно стоит на авто-паузе, чтобы не тратить ни процента процессора впустую. Сверните или уменьшите окно.
-  2. **Включена ручная пауза:** Если иконка снежинки в строке меню выглядит тусклой/полупрозрачной — нажмите на неё и выберите **Resume**.
-  3. **Сторонние живые обои поверх рабочего стола:** Программы вроде *Wallpaper Engine* или *Plash* иногда создают собственное окно выше уровня `kCGDesktopIconWindowLevel - 1`. Поскольку Snowfall рисует строго между системными обоями и ярлыками рабочего стола, чужой оверлей выше этого слоя закроет снег собой. В настройках такой программы нужно выбрать уровень «за иконками рабочего стола».
-
-### 2. Кристаллы блестят обычным белым без «ослепительного» HDR-прострела
-- **Как заметить:** Снежинки красивые и объёмные, иногда поблёскивают белым, но нет ощущения «сверхъяркой» ледяной искры.
-- **Почему это происходит:**
-  1. **Внешний SDR-монитор или старый экран без EDR:** Если `NSScreen.maximumPotentialExtendedDynamicRangeColorComponentValue == 1.0`, физическая матрица не умеет светить выше стандартного SDR-белого. Движок автоматически переходит в честный `.bgra8Unorm` SDR.
-  2. **Включён Режим энергосбережения (*Low Power Mode*) или сильный нагрев Mac:** В этом режиме Snowfall принудительно выключает EDR (`.rgba16Float`) и снижает частоту до `30 fps`, чтобы не нагружать контроллер подсветки дисплея от батареи.
-  3. **Яркость дисплея выкручена ровно на 100%:** На максимальной ручной яркости весь запас нит экрана уже отдан обычному белому фону, и окно `EDR headroom` сужается до `~1.05x`. Чуть опустите ползунок яркости (например, до 70–85%), и кристаллы сразу заиграют.
-
-### 3. На видео-обоях («Аэросъёмка» / движущиеся заставки macOS) снежинки не меняют оттенок под каждый кадр видео
-- **Как заметить:** Снег идёт плавно, но подсвечен ровным прохладным зимне-сумеречным светом, а не тёплым пятном конкретного кадра видео-заставки.
-- **Почему это происходит:**
-  Чтобы читать живой видеопоток с экрана в реальном времени, приложению пришлось бы запрашивать системное разрешение **«Запись экрана» (Screen Recording)**, зажигать фиолетовый индикатор слежки в меню-баре macOS и тратить GPU на захват кадров. Мы принципиально отказались от записи экрана ради приватности и лёгкости: Snowfall читает файл обоев напрямую с диска (поддерживаются обычные картинки `.png/.jpg/.heic/.webp`, системные динамические `.madesktop`, папки со слайд-шоу и сплошные цвета). Если видео-обои не отдают статичную картинку через `NSWorkspace.desktopImageURL`, автоматически включается мягкая нейтральная карта зимнего неба.
-
-### 4. При смене обоев один раз появилось окно «Snowfall хочет получить доступ к папке Загрузки / Рабочий стол»
-- **Как заметить:** Стандартный системный диалог macOS при выборе картинки обоев.
-- **Почему это происходит:**
-  В macOS папки `~/Desktop`, `~/Documents` и `~/Downloads` защищены системой TCC. Папка `~/Pictures` и системные обои открыты без запросов.
-  - Если нажать **«Разрешить»** — Snowfall построит карту освещения по вашим обоям.
-  - Если нажать **«Не разрешать»** — программа **не упадёт** и не будет надоедать повторными окнами, а просто продолжит работать на встроенном зимнем освещении. Чтобы запросов не было никогда, храните обои в `~/Pictures`.
-
-### 5. На верхнем крае окна не собирается снежная шапка
-- **Как заметить:** Снег красиво летит за окном, но сверху на заголовке не появляется пушистый сугроб.
-- **Почему это происходит:**
-  Снежный сугроб собирается на окнах, которые удовлетворяют трём условиям естественной физики:
-  1. Верхний край окна находится ниже полоски меню macOS (`>= 18 pt` от верха экрана — обычные окна, развёрнутые вплотную под строку меню, отлично собирают снег, исключены только полноэкранные видеоплееры во весь экран без меню-бара).
-  2. Верхняя грань этого участка окна **не перекрыта другим окном спереди**.
-  3. Ширина окна не меньше `140 pt`, и окно стоит неподвижно хотя бы 20–40 секунд.
-
----
-
-## Как это устроено внутри
-
-Весь проект написан без сторонних библиотек и собирается напрямую компилятором `swiftc`:
-
-- **`Sources/FlakeAtlas.swift`** — процедурный генератор единого мипмаппированного текстурного атласа `1024×1024` (64 уникальных тайла по 6 морфологиям: `dendrite`, `plate`, `aggregate`, `clump`, `pellet`, `bokeh`) с оптической функцией рассеяния точки (`PSF`), объёмной светотенью и гарантированным прозрачным полем `>= 6 px` вокруг каждой ячейки против швов на мип-уровнях.
-- **`Sources/WindField.swift`** — аналитическое бездивергентное ($\nabla \cdot \vec{u} \equiv 0$) атмосферное поле ветра в глобальных координатах всех подключённых мониторов: $C^\infty$-гладкие порывы, двумерные волны функции тока ($\psi$) и три дрейфующих вихря с компактным носителями без единого вызова `exp()`.
-- **`Sources/FluidField.swift`** — компактный 2D-солвер уравнений Навье–Стокса `96×60` целиком в L1-кэше процессора (~80 мкс на шаг): полулагранжева адвекция Стама, физически масштабированный Fedkiw vorticity confinement в устойчивом по Ляпунову режиме, учёт открытых окон как твёрдых препятствий и Red-Black SOR проекция давления. Когда возмущения затухают ниже `0.8 pt/s`, солвер уходит в спящий режим (`0.0%` CPU).
-- **`Sources/WindowLedgeTracker.swift`** — отслеживание z-порядка и геометрии окон через публичные метаданные `CGWindowListCopyWindowInfo`, накопление сглаженного 128-секционного профиля снега без `pop-out`-артефактов, инерционное скольжение при плавном переносе и лавинообразный сброс снежной пыли при рывках/сворачивании.
-- **`Sources/WallpaperLighting.swift`** — асинхронное (вне главного потока) чтение и 3-проходное гауссово размытие текущих обоев в карту `160×100` (`RGB` — локальный цвет рассеяния, `A` — перцептивная яркость Rec.709) с учётом системных режимов масштабирования macOS (`Fill`, `Fit`, `Stretch`, `Center`), `.madesktop`-обоев и вычислением вектора главного источника света.
-- **`Sources/MetalSnowRenderer.swift` & `Sources/SnowCanvasView.swift`** — однопроходный инстансированный Metal-рендерер (все воздушные снежинки, шапки на окнах и сорванная снежная пыль рисуются **за 1 draw call** через тройное кольцо `MTLBuffer` по 32 байта на инстанс), с двумя предсобранными пайплайнами (`.rgba16Float` `extendedSRGB` для EDR/HDR и `.bgra8Unorm` для SDR/энергосбережения), оптическим `rim-scatter`, Mie forward-scatter над яркими огнями и френелевскими бликами кристаллов.
-- **`Sources/AppDelegate.swift` & `Sources/OverlayWindow.swift`** — прозрачные click-through окна (`ignoresMouseEvents = true`, `level = desktopIconWindow - 1`) на всех экранах, 3-уровневое управление частотой кадров (`60 fps` / `30 fps` / `0 fps` с выгрузкой `IOSurface`-текстур) и реакция на сон/пробуждение/тепловой режим Mac.
-
-### Диагностика и встроенные тесты
-
-В бинарник встроена полная проверка физики, непрерывности ветра, сходимости Навье–Стокса и реального оффскрин-рендера `.rgba16Float` на вашем GPU:
+The build script creates a universal app, DMG, and ZIP in `build/` and runs the built-in self-tests. To run the tests separately:
 
 ```sh
 build/Snowfall.app/Contents/MacOS/Snowfall --self-test
 ```
-
-Дополнительные сервисные флаги:
-- `--dump-atlas /path/to/atlas.png` — сохранить превью сгенерированного атласа из 64 снежинок.
-- `--generate-iconset /path/to/AppIcon.iconset` — отрендерить все размеры иконки приложения (`16×16` … `1024×1024`).
-
----
-
-## English Quick Guide
-
-**Snowfall** is a lightweight, zero-dependency native macOS (`Swift` + `AppKit` + `Metal`) 3D desktop snowfall overlay across all displays:
-
-- **3D Depth Snow Modes:** Switch from the Menu Bar between **3D Depth (Behind & In Front)** (dense snowfall behind your windows + crisp click-through foreground ice crystals & window snowbanks in front), **Behind Windows**, or **Above Windows**. Includes a live-Metal 1-click **Install** card on first launch and a custom Retina `.dmg`.
-- **Sculptural 3D Cumulus Window Snowdrifts:** Multi-octave procedural Metal snowbanks gather up to `28 pt` along uncovered window tops (even when maximized flush under the Menu Bar), hugging `12.5 pt` rounded macOS window corners with sunlit crests, icy subsurface crevices, and powder avalanches when shaken or brushed with the cursor.
-- **True EDR / HDR Ice Sparkles & Wallpaper IBL:** `.rgba16Float` `extendedSRGB` Metal pipeline flashes tumbling crystal facets up to `1.8x` SDR brightness on Apple Liquid Retina / XDR displays and tints translucent crystal rims from your current wallpaper (`NSWorkspace.desktopImageURL`).
-- **Zero Permissions & Ultra-Low Overhead:** Uses `~2.5–4.5%` CPU at 60 fps in full HDR, steps down gracefully when maximized, and requires **no** Screen Recording, **no** Accessibility, and **no** network access.
-
-**Download & Install (No Terminal required):** Download [**Snowfall.dmg**](https://github.com/zhurakov/snowfall/releases/latest/download/Snowfall.dmg), drag **Snowfall** to **Applications** (or double-click **Snowfall** and click **Install**), then allow it once in **System Settings → Privacy & Security → Open Anyway** (standard one-time step for unsigned freeware). Or build from source via `./build.sh`.
