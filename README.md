@@ -8,10 +8,9 @@
 <p align="center"><a href="https://github.com/zhurakov/snowfall/releases/latest/download/Snowfall.dmg"><strong>Download for macOS</strong></a></p>
 <p align="center">macOS 14 or later · Apple silicon and Intel</p>
 
-<p align="center">
-  <a href="https://github.com/zhurakov/snowfall/releases/download/v1.2.0/Snowfall-demo.mp4"><img src="docs/demo.jpg" width="800" alt="Snowfall demonstration: snow accumulated on a window"></a><br>
-  <a href="https://github.com/zhurakov/snowfall/releases/download/v1.2.0/Snowfall-demo.mp4">Watch the 32-second demo</a>
-</p>
+https://github.com/user-attachments/assets/e36b0bf4-db19-4744-bb77-38eb64ac3415
+
+[Download the demo (MP4)](https://github.com/zhurakov/snowfall/releases/download/v1.2.0/Snowfall-demo.mp4)
 
 Snowfall brings a little winter to your desktop without replacing your wallpaper. Built with Swift, AppKit, and Metal, it lives in the menu bar and stays out of your way.
 
